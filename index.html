@@ -413,8 +413,8 @@ const DemoBackend = () => {
   const ROUTE_DEF = { via: null, return_mode: 'auto', return_roads: null, via_back: null, path_out: null, path_back: null };   // เหมือนคอลัมน์หลังรัน 016/017
   const add = (t, row) => { const r = { id: uid(), status: 'active', created_at: now(), updated_at: now(), ...(t === 'route' ? ROUTE_DEF : {}), ...row }; D[t].push(r); return r; };
   // --- ข้อมูลตัวอย่าง (เหมือน sql/020_sample_data.sql) ---
-  const m1 = add('municipality', { code: 'DEMO1', name: 'เทศบาลตัวอย่าง หนึ่ง', max_recorders: 3, photo_endpoint_url: '', report_enabled: true, report_at_enabled: true, report_max_photos: 1, status_enabled: true, public_routes: true });
-  const m2 = add('municipality', { code: 'DEMO2', name: 'เทศบาลตัวอย่าง สอง', max_recorders: 3, photo_endpoint_url: '', report_enabled: true, report_at_enabled: true, report_max_photos: 1, status_enabled: false });
+  const m1 = add('municipality', { code: 'DEMO1', name: 'เทศบาลตัวอย่าง หนึ่ง', max_recorders: 3, photo_endpoint_url: '', report_enabled: true, report_at_enabled: true, report_max_photos: 1, status_enabled: true, public_routes: true, public_export: true });
+  const m2 = add('municipality', { code: 'DEMO2', name: 'เทศบาลตัวอย่าง สอง', max_recorders: 3, photo_endpoint_url: '', report_enabled: true, report_at_enabled: true, report_max_photos: 1, status_enabled: false, public_export: false });
   const users = [
     add('app_user', { username: 'owner', display_name: 'เจ้าของโครงการ (สาธิต)', role: 'super_admin', municipality_id: null }),
     add('app_user', { username: 'demo1-admin', display_name: 'admin เทศบาลหนึ่ง', role: 'admin', municipality_id: m1.id }),
@@ -498,6 +498,40 @@ const DemoBackend = () => {
   };
   const tier = L => { const t = D.capacity_tier.slice().sort((a, b) => a.sort_order - b.sort_order).find(t => L >= t.min_liters && (t.max_liters == null || L <= t.max_liters)); return t || {}; };
   const okCond = b => (b.condition || 'ปกติ') === 'ปกติ';
+  const demoExport = (fn, a) => {   // DEC-162 เลียนแบบ sql/045 (ส่งออกข้อมูล 3 ระดับ + กุญแจ API)
+    D.api_key = D.api_key || [];
+    const act = D.municipality.filter(x => x.status !== 'inactive'), mu = id => byId('municipality', id) || {};
+    const nm = (t, id) => (id && D[t] ? (byId(t, id) || {}).name || null : null), pt = (lat, lng) => (lat != null && lng != null ? { type: 'Point', coordinates: [+lng, +lat] } : null);
+    const sumL = bs => bs.reduce((s, b) => s + (+b.amount || 0) * ((byId('bin_type', b.bin_type_id) || {}).liters || 0), 0);
+    const rows = (ds, ids, pub) => {
+      const IN = new Set(ids), inM = r => IN.has(r.municipality_id), cd = id => mu(id).code;
+      const places = D.place.filter(p => inM(p) && p.status !== 'inactive'), binsOf = p => D.bin.filter(b => b.place_id === p.id && b.status !== 'inactive');
+      if (ds === 'municipalities') return act.filter(x => IN.has(x.id)).map(x => { const pl = places.filter(p => p.municipality_id === x.id), bs = pl.flatMap(binsOf).filter(okCond); return { municipality_code: x.code, municipality_name: x.name, province: x.province || null, places: pl.length, total_bins: bs.reduce((s, b) => s + (+b.amount || 0), 0), total_liters: sumL(bs), data_updated_at: null }; });
+      if (ds === 'places') return places.map(p => { const bs = binsOf(p).filter(okCond), L = sumL(bs); return { municipality_code: cd(p.municipality_id), place_code: p.place_code, name: p.name, place_type: nm('place_type', p.place_type_id), road: nm('road', p.road_id), soi: nm('soi', p.soi_id), lat: p.lat, lng: p.lng, total_bins: bs.reduce((s, b) => s + (+b.amount || 0), 0), total_liters: L, capacity_tier: tier(L).label || null, updated_at: p.updated_at || null, geometry: pt(p.lat, p.lng) }; });
+      if (ds === 'bins') return places.flatMap(p => binsOf(p).filter(b => !pub || okCond(b)).map(b => { const bt = byId('bin_type', b.bin_type_id) || {}; return { municipality_code: cd(p.municipality_id), place_code: p.place_code, bin_type: bt.name, liters_per_bin: bt.liters, amount: b.amount, total_liters: (+b.amount || 0) * (bt.liters || 0), condition: b.condition || 'ปกติ', fiscal_year: pub ? null : (b.fiscal_year ?? null) }; }));
+      const rts = D.route.filter(r => inM(r) && r.status !== 'inactive' && (!pub || mu(r.municipality_id).public_routes)), km = v => (v == null ? null : Math.round(v / 10) / 100);
+      if (ds === 'routes') return rts.map(r => { const t = byId('truck', r.truck_id) || {}; return { municipality_code: cd(r.municipality_id), route_name: r.name, route_kind: r.route_kind || 'regular', truck_code: pub ? null : t.code, plate_no: pub ? null : (t.plate_no || null), run_days: r.run_days || null, round_no: r.round_no ?? null, valid_from: r.valid_from || null, valid_to: r.valid_to || null, start_site: nm('site', r.start_site_id), dump_site: nm('site', r.dump_site_id), end_site: nm('site', r.end_site_id), distance_km: km(r.path_distance_m), leg_start_km: km(r.leg_start_m), leg_collect_km: km(r.leg_collect_m), leg_dump_km: km(r.leg_dump_m), leg_end_km: km(r.leg_end_m), stops: D.route_stop.filter(x => x.route_id === r.id).length, geometry: r.path || r.path_out || null }; });
+      if (ds === 'route_stops') return rts.flatMap(r => D.route_stop.filter(x => x.route_id === r.id).sort((x, y) => x.seq - y.seq).map(x => { const p = byId('place', x.place_id) || {}; return { municipality_code: cd(r.municipality_id), route_name: r.name, seq: x.seq, place_code: p.place_code, place_name: p.name, lat: p.lat, lng: p.lng, geometry: pt(p.lat, p.lng) }; }));
+      if (ds === 'reports') return D.citizen_report.filter(c => inM(c) && !c.hidden && (!pub || mu(c.municipality_id).report_enabled)).map(c => { const p = byId('place', c.place_id) || {}, la = c.lat ?? p.lat, ln = c.lng ?? p.lng; return { municipality_code: cd(c.municipality_id), report_code: c.code, place_code: p.place_code || null, issues: c.issues, status: c.status, reporters: c.reporters || 1, reason_code: c.reason_code || null, created_at: c.created_at, closed_at: c.closed_at || null, lat: la ?? null, lng: ln ?? null, geometry: pt(la, ln) }; });
+      if (pub) throw new Error(`ชุดข้อมูล ${ds} ไม่เปิดเป็นข้อมูลสาธารณะ`);
+      if (ds === 'roads') return D.road.filter(inM).map(r => { const pl = places.filter(p => p.road_id === r.id), bs = pl.flatMap(binsOf).filter(okCond); return { municipality_code: cd(r.municipality_id), road: r.name, places: pl.length, total_bins: bs.reduce((s, b) => s + (+b.amount || 0), 0), total_liters: sumL(bs) }; }).filter(r => r.places > 0);
+      if (ds === 'sites') return D.site.filter(s => inM(s) && s.status !== 'inactive').map(s => ({ municipality_code: cd(s.municipality_id), name: s.name, site_type: s.site_type, lat: s.lat, lng: s.lng, geometry: pt(s.lat, s.lng) }));
+      if (ds === 'trucks') return D.truck.filter(t => inM(t) && t.status !== 'inactive').map(t => ({ municipality_code: cd(t.municipality_id), truck_code: t.code, plate_no: t.plate_no || null, truck_type: nm('truck_type', t.truck_type_id), capacity_liters: t.capacity_liters || null, fuel_type: t.fuel_type || null, fuel_economy: t.fuel_economy || null }));
+      if (ds === 'trips_monthly') { const g = {}; for (const l of D.trip_log.filter(l => inM(l) && l.status !== 'inactive')) { const k = [cd(l.municipality_id), String(l.trip_date).slice(0, 7), (byId('truck', l.truck_id) || {}).code, nm('route', l.route_id), nm('site', l.destination_site_id)].join('\u0001'); const x = g[k] = g[k] || { municipality_code: cd(l.municipality_id), month: String(l.trip_date).slice(0, 7), truck_code: (byId('truck', l.truck_id) || {}).code, route_name: nm('route', l.route_id), destination_site: nm('site', l.destination_site_id), trips: 0, weighed_trips: 0, weight_kg: 0 }; x.trips++; if (+l.weight_kg > 0) x.weighed_trips++; x.weight_kg += +l.weight_kg || 0; } return Object.values(g); }
+      if (ds === 'weights_monthly') return D.site_weight_month.filter(inM).map(w => ({ municipality_code: cd(w.municipality_id), site: nm('site', w.site_id), month: String(w.month).slice(0, 7), weight_kg: w.weight_kg, doc_no: w.doc_no || null }));
+      throw new Error('ไม่รู้จักชุดข้อมูล ' + ds);
+    };
+    const wrap = (ds, r, codes, f) => (f === 'geojson' ? { type: 'FeatureCollection', name: ds, metadata: { dataset: ds, municipalities: codes, generated_at: new Date().toISOString(), source: 'UBWast (สาธิต)' }, features: r.filter(x => x.geometry).map(({ geometry, ...p }) => ({ type: 'Feature', geometry, properties: p })) } : { dataset: ds, municipalities: codes, generated_at: new Date().toISOString(), source: 'UBWast (สาธิต)', count: r.length, rows: r });
+    const pick = ms => ({ ids: ms.map(x => x.id), codes: ms.map(x => x.code) });
+    if (fn === 'public_data') { const ms = act.filter(x => x.public_dashboard !== false && x.public_export && (!a.p_municipality || x.code === String(a.p_municipality).toUpperCase())); if (!ms.length) { if (a.p_dataset === 'municipalities') return wrap(a.p_dataset, [], [], a.p_format); throw new Error('ไม่พบเทศบาลที่เปิดให้ดาวน์โหลดข้อมูล'); } const p = pick(ms); return wrap(a.p_dataset, rows(a.p_dataset, p.ids, true), p.codes, a.p_format); }
+    const role = me && me.role;
+    if (fn === 'export_data') { if (!['super_admin', 'admin'].includes(role)) throw new Error('ดาวน์โหลดข้อมูลได้เฉพาะ admin เทศบาลและเจ้าของโครงการ'); const ms = act.filter(x => (role === 'super_admin' ? !a.p_munis || a.p_munis.includes(x.id) : x.id === me.municipality_id)); if (!ms.length) throw new Error('ไม่มีเทศบาลที่เลือก'); const p = pick(ms); return wrap(a.p_dataset, rows(a.p_dataset, p.ids, false), p.codes, 'json'); }
+    const pub = k => { const { _key, ...x } = k; return { ...x, municipality_code: mu(k.municipality_id).code || null, scope_codes: k.scope_munis ? k.scope_munis.map(id => mu(id).code) : null }; };
+    if (fn === 'api_key_list') { if (!['super_admin', 'admin'].includes(role)) throw new Error('ไม่มีสิทธิ์ดูกุญแจ API'); return D.api_key.filter(k => role === 'super_admin' || (k.kind === 'municipality' && k.municipality_id === me.municipality_id)).map(pub).reverse(); }
+    if (fn === 'api_key_create') { if (role === 'admin' ? a.p_kind !== 'municipality' || a.p_municipality !== me.municipality_id : role !== 'super_admin') throw new Error('admin เทศบาลออกกุญแจได้เฉพาะของเทศบาลตนเอง'); const hex = [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join(''), key = 'ubw_' + hex; const k = { id: crypto.randomUUID(), name: String(a.p_name || '').trim(), kind: a.p_kind, municipality_id: a.p_kind === 'municipality' ? a.p_municipality : null, scope_munis: a.p_kind === 'funder' ? a.p_scope || null : null, key_prefix: key.slice(0, 12), _key: key, enabled: true, daily_limit: a.p_daily_limit || 2000, expires_on: a.p_expires_on || null, calls_today: 0, total_calls: 0, last_used_at: null, created_at: new Date().toISOString() }; D.api_key.push(k); return { id: k.id, key, key_prefix: k.key_prefix }; }
+    if (fn === 'api_key_update') { const k = D.api_key.find(x => x.id === a.p_id); if (!k) throw new Error('ไม่พบกุญแจ'); if (!(role === 'super_admin' || (role === 'admin' && k.kind === 'municipality' && k.municipality_id === me.municipality_id))) throw new Error('ไม่มีสิทธิ์แก้กุญแจนี้'); if (a.p_enabled != null) k.enabled = a.p_enabled; if (a.p_name) k.name = a.p_name; if (k.kind === 'funder' && role === 'super_admin') { if (a.p_scope_all) k.scope_munis = null; else if (a.p_scope) k.scope_munis = a.p_scope; } if (a.p_daily_limit) k.daily_limit = a.p_daily_limit; if (a.p_clear_expiry) k.expires_on = null; else if (a.p_expires_on) k.expires_on = a.p_expires_on; return null; }
+    if (fn === 'api_v1') { const k = D.api_key.find(x => x._key === a.p_key); if (!k) throw new Error('กุญแจ API ไม่ถูกต้อง'); if (!k.enabled) throw new Error('กุญแจ API นี้ถูกปิดการใช้งาน'); const ms = act.filter(x => (k.kind === 'municipality' ? x.id === k.municipality_id : !k.scope_munis || k.scope_munis.includes(x.id)) && (!a.p_municipality || x.code === String(a.p_municipality).toUpperCase())); if (!ms.length) throw new Error('กุญแจนี้ไม่มีสิทธิ์ในเทศบาลนี้'); k.calls_today++; k.total_calls++; k.last_used_at = new Date().toISOString(); const p = pick(ms); return wrap(a.p_dataset, rows(a.p_dataset, p.ids, false), p.codes, a.p_format); }
+  };
   const placeAgg = pid => { const bs = D.bin.filter(b => b.place_id === pid && b.status === 'active' && okCond(b)); return { bin_rows: bs.length, total_bins: bs.reduce((s, b) => s + b.amount, 0), total_liters: bs.reduce((s, b) => s + b.amount * byId('bin_type', b.bin_type_id).liters, 0) }; };
   const views = {
     v_bin: () => D.bin.map(b => { const bt = byId('bin_type', b.bin_type_id); return { ...b, condition: b.condition || 'ปกติ', fiscal_year: b.fiscal_year ?? null, bin_unit_cost: b.unit_cost ?? null, bin_type_name: bt.name, bin_type_color: b.color || bt.color, bin_color: b.color || null, liters_per_bin: bt.liters, liters: okCond(b) ? b.amount * bt.liters : 0 }; }),
@@ -539,6 +573,7 @@ const DemoBackend = () => {
     async logout() { me = null; },
     async me() { return me ? { ...me } : null; },
     async rpc(fn, args) {   // เลียนแบบ public_dashboard() ของ sql/018/022 และ delete_impact() ของ sql/022
+      if (['public_data', 'export_data', 'api_v1', 'api_key_create', 'api_key_update', 'api_key_list'].includes(fn)) return demoExport(fn, args || {});   // DEC-162
       if (fn === 'system_health') {   // เลียนแบบ sql/030 (ตัวเลขสมมติ 90 วัน)
         if (!me || me.role !== 'super_admin') throw new Error('เฉพาะเจ้าของโครงการ (super admin)');
         const rc = { place: D.place.length, bin: D.bin.length, place_photo: D.place_photo.length, route: D.route.length, trip_log: (D.trip_log || []).length, citizen_report: D.citizen_report.length, app_user: D.app_user.length, municipality: D.municipality.length };
@@ -762,7 +797,7 @@ const TABS = () => isDriver() ? [['#trips', 'เที่ยววิ่ง'], [
   ['#help', 'ช่วยเหลือ']
 ];
 function renderTabs() {
-  if (!S.me) { const h = location.hash, hasPR = !!(S.pub && (S.pub.munis || []).some(m => m.public_routes)); $('#tabs').innerHTML = [['#', 'ภาพรวม', !h.startsWith('#about') && !h.startsWith('#carbon') && !h.startsWith('#track') && !h.startsWith('#perf') && !h.startsWith('#pubroutes') && h !== '#login' && !h.startsWith('#guide')], ['#perf', 'ผลงาน', h.startsWith('#perf')], ...(hasPR ? [['#pubroutes', 'เส้นทางรถ', h.startsWith('#pubroutes')]] : []), ['#carbon', 'การปล่อยก๊าซ', h.startsWith('#carbon')], ['#track', 'ติดตามเรื่องแจ้ง', h.startsWith('#track')], ['#about', 'เกี่ยวกับระบบ', h.startsWith('#about')]].map(([href, l, a]) => `<a href="${href}" class="${a ? 'active' : ''}">${l}</a>`).join(''); return; }
+  if (!S.me) { const h = location.hash, hasPR = !!(S.pub && (S.pub.munis || []).some(m => m.public_routes)); $('#tabs').innerHTML = [['#', 'ภาพรวม', !h.startsWith('#about') && !h.startsWith('#carbon') && !h.startsWith('#track') && !h.startsWith('#perf') && !h.startsWith('#pubroutes') && h !== '#login' && !h.startsWith('#guide') && !/^#(opendata|api|terms)/.test(h)], ['#perf', 'ผลงาน', h.startsWith('#perf')], ...(hasPR ? [['#pubroutes', 'เส้นทางรถ', h.startsWith('#pubroutes')]] : []), ['#carbon', 'การปล่อยก๊าซ', h.startsWith('#carbon')], ['#track', 'ติดตามเรื่องแจ้ง', h.startsWith('#track')], ['#opendata', 'ข้อมูลเปิด', /^#(opendata|api|terms)/.test(h)], ['#about', 'เกี่ยวกับระบบ', h.startsWith('#about')]].map(([href, l, a]) => `<a href="${href}" class="${a ? 'active' : ''}">${l}</a>`).join(''); return; }
   $('#tabs').innerHTML = S.me ? TABS().map(([h, l]) => `<a href="${h}" class="${location.hash.startsWith(h) ? 'active' : ''}">${l}</a>`).join('') : '';
 }
 window.addEventListener('hashchange', render);
@@ -839,7 +874,11 @@ function playClip(k) {
   d.addEventListener('click', e => { if (e.target === d) d.remove(); }); document.addEventListener('keydown', function esc1(e) { if (e.key === 'Escape') { d.remove(); document.removeEventListener('keydown', esc1); } });
   document.body.appendChild(d);
 }
-async function render() { return await renderInner(); }   // DEC-156 เลิกแถบปุ่มคลิปด้านบน · คลิปอยู่ในไอคอน ⓘ และหน้าเกี่ยวกับระบบ
+async function render() {   // DEC-162 เปิดหน้าทีละรอบ: หน้าใหม่รอหน้าเดิมโหลดเสร็จ (ไม่เกิน 8 วิ) แล้วจึงวาด · รอบที่ถูกแซงจะไม่วาด กันหน้าเดิมเขียนทับหน้าใหม่
+  const prev = S._renderP; let me;
+  me = S._renderP = (async () => { await null; if (prev) await Promise.race([prev.catch(() => {}), new Promise(r => setTimeout(r, 8000))]); if (me !== S._renderP) return; return await renderInner(); })();
+  return me;
+}
 async function renderInner() {
   const gen = S._renderGen = (S._renderGen || 0) + 1;   // DEC-161 หน้าเก่าที่ยังโหลดค้างห้ามเขียน error ทับหน้าใหม่
   S.charts.forEach(c => c.destroy()); S.charts = [];
@@ -848,7 +887,8 @@ async function renderInner() {
   try {
     if (!S.me) { S.me = await api.me(); }
     renderCredit(); const ab = $('#btnAcct'); if (ab) ab.textContent = S.me ? 'บัญชี' : 'เข้าสู่ระบบ';
-    if (location.hash.startsWith('#about')) { renderTabs(); if (!S.me) $('#who').textContent = ''; return await pageAbout(view); }   // DEC-103 เปิดได้โดยไม่ต้องล็อกอิน
+    if (location.hash.startsWith('#about')) { renderTabs(); if (!S.me) $('#who').textContent = ''; return await pageAbout(view); }
+    if (/^#(api|terms|opendata)/.test(location.hash)) { renderTabs(); if (!S.me) $('#who').textContent = ''; if (location.hash.startsWith('#api')) return pageApiDocs(view); if (location.hash.startsWith('#terms')) return pageTerms(view); try { await loadPublic(); } catch (_) {} return await pageOpenData(view); }   // DEC-162 เปิดได้โดยไม่ต้องล็อกอิน   // DEC-103 เปิดได้โดยไม่ต้องล็อกอิน
     if (location.hash === '#guide' || location.hash.startsWith('#guide/')) {   // DEC-114 คู่มือเปิดได้เมื่อเข้าสู่ระบบ · ยกเว้นคู่มือติดตั้งตัวรับรูป (#guide/photo) ที่ส่งลิงก์ให้ผู้ดูแลบัญชี Google ของเทศบาลซึ่งไม่มีบัญชีระบบ
       if (!S.me && location.hash !== '#guide/photo') { S._loginNote = 'คู่มือการใช้งานสำหรับเจ้าหน้าที่ กรุณาเข้าสู่ระบบก่อน'; history.replaceState(null, '', '#login'); renderTabs(); $('#who').textContent = ''; return await pageLogin(view); }
       renderTabs(); if (!S.me) $('#who').textContent = ''; return await pageGuide(view);
@@ -860,14 +900,14 @@ async function renderInner() {
     Queue.refreshBadge();
     const h = location.hash || '#map'; renderTabs(); refreshRepBadge(); installBar();
     if (h.startsWith('#trips')) return await (canLogTrip() ? pageTrips(view) : pageMap(view));   // DEC-117
-    if (h.startsWith('#today')) return await (canLogTrip() && !isDriver() ? pageToday(view) : pageTrips(view));   // DEC-149
+    if (h.startsWith('#today')) return await (!canLogTrip() ? pageMap(view) : isDriver() ? pageTrips(view) : pageToday(view));   // DEC-149 · DEC-162 ผู้บันทึกเปิด #today ไม่ได้
     if (isDriver() && !/^#(trips|today|help|me|about|guide)/.test(h)) return await pageTrips(view);   // คนขับเห็นเฉพาะเที่ยววิ่ง
     if (h.startsWith('#map')) return await pageMap(view);
     if (h.startsWith('#places')) return await pagePlaces(view);
     if (h.startsWith('#complaints')) return await pageComplaints(view);
     if (h.startsWith('#place-edit/')) return pagePlaceEdit(view, h.split('/')[1]);
     if (h.startsWith('#place/')) { const pid = h.split('/')[1]; await pagePlace(view, pid); if (S._justAdded === pid && canRecord()) { S._justAdded = null; view.insertAdjacentHTML('afterbegin', `<div class="banner info row" style="justify-content:space-between;gap:8px"><span>บันทึกจุดแล้ว · เดินไปจุดถัดไปแล้วกดเพิ่มได้เลย (ถนนและถังจำไว้ให้)</span><a class="btn small" style="text-decoration:none" href="#place-edit/new">＋ เพิ่มจุดถัดไป</a></div>`); } return; }
-    if (h.startsWith('#dashboard')) return await (isAdmin() ? pageDashboard(view) : (view.innerHTML = '<div class="card"><b>แดชบอร์ดเปิดให้ admin ของเทศบาลและเจ้าของโครงการเท่านั้น</b><div class="muted">บัญชีผู้บันทึกใช้เมนู แผนที่ · จุด · เส้นทางรถ ได้ตามปกติ</div><a href="#map">ไปหน้าแผนที่</a></div>'));
+    if (h.startsWith('#dashboard')) return await (isAdmin() ? pageDashboard(view) : (view.innerHTML = '<div class="card"><b>แดชบอร์ดเปิดให้ admin ของเทศบาลและเจ้าของโครงการเท่านั้น</b><div class="muted">บัญชีของท่านใช้เมนูที่แสดงด้านบนได้ตามปกติ · ข้อมูลภาพรวมแบบสาธารณะดูได้ที่หน้าแรกเมื่อออกจากระบบ</div><a href="#map">ไปหน้าแผนที่</a></div>'));
     if (h.startsWith('#route-edit/')) return pageRouteEdit(view, h.split('/')[1]);   // DEC-111
     if (h.startsWith('#routes')) return await pageRoutes(view);
     if (h.startsWith('#admin')) return await (isAdmin() ? pageAdmin(view) : pageMap(view));
@@ -1251,13 +1291,13 @@ function tripPreset() { const p = S._tripPreset; if (!p || !$('#tp_round')) retu
 async function driverTodayCard(mid, myTruck, trips) {
   if (!myTruck || !statusOn(mid) || !myTruck.status_enabled) return '';
   const { rows } = await todayRuns(mid), mine = rows.filter(x => x.truck_id === myTruck.id), busy = mine.some(x => ['wait', 'go'].includes(runState(x)));
-  const ym = ymOf(new Date()), myRoutes = (await api.list('route', { eq: { municipality_id: mid, truck_id: myTruck.id, status: 'active' } }).catch(() => [])).filter(r => r.round_no), sched = myRoutes.reduce((a, r) => a + runDates(r, ym).length, 0), done = (trips || []).filter(l => l.truck_id === myTruck.id && String(l.trip_date).startsWith(ym)).length;   // ผลงานเดือนนี้
+  const ym = ymOf(new Date()), allRoutes = await api.list('route', { eq: { municipality_id: mid, truck_id: myTruck.id, status: 'active' } }).catch(() => []), myRoutes = allRoutes.filter(r => r.round_no), noRound = allRoutes.filter(r => !r.round_no), sched = myRoutes.reduce((a, r) => a + runDates(r, ym).length, 0), done = (trips || []).filter(l => l.truck_id === myTruck.id && String(l.trip_date).startsWith(ym)).length;   // ผลงานเดือนนี้
   const nextRound = Math.min(9, mine.length ? Math.max(...mine.map(x => x.round_no)) + 1 : 1), BIG = 'font-size:18px;padding:12px 18px;min-width:200px';
   const item = x => { const st = runState(x);
     const btn = st === 'wait' || st === 'none' ? `<button style="${BIG}" onclick="runDepart('${x.truck_id}','${x.route_id || ''}',${x.round_no})">ออกรถ รอบ ${x.round_no}</button>` : st === 'go' || (st === 'miss' && !x.reason_code) ? `<button style="${BIG};background:#0369a1" onclick="runToForm('${x.truck_id}',${x.round_no})">ทิ้งแล้ว · บันทึกเที่ยว รอบ ${x.round_no}</button>` : '';
     return `<div class="row" style="justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line)"><div><b>รอบ ${x.round_no}</b> · ${esc(x.route_name || '')}<div style="margin-top:4px">${runPill(st)} <span class="muted">${x.departed_at ? `ออกรถ ${hhmm(x.departed_at)} น.` : ''}${x.reason_code ? esc(runReasonName(x.reason_code)) : ''}${st === 'done' ? 'บันทึกเที่ยวแล้ว ✓' : ''}</span></div></div>${btn}</div>`; };
   return `<div class="card" id="drvToday"><h3 style="margin:0 0 4px">วันนี้ · ${esc(myTruck.code)} ${helpBtn('today-driver')}</h3><div class="muted">กด "ออกรถ" เมื่อเริ่มรอบ · ถึงที่ทิ้งกด "ทิ้งแล้ว" แล้วบันทึกเที่ยวในฟอร์มด้านล่าง</div>
-    ${mine.length ? mine.map(item).join('') : '<div class="muted" style="padding:8px 0">วันนี้ไม่มีรอบตามตาราง</div>'}
+    ${mine.length ? mine.map(item).join('') : noRound.length ? `<div class="banner warn" style="margin:8px 0">ยังไม่มีรอบตามตาราง เพราะเส้นทาง ${noRound.map(r => esc(r.name)).join(', ')} ของรถคันนี้ยังไม่ได้กรอก "รอบที่" · แจ้ง admin เทศบาลให้กรอกที่เมนู เส้นทางรถ → แก้ไขเส้นทาง → ช่อง รอบที่ · ระหว่างนี้กด "ออกรถรอบพิเศษ" ได้ตามปกติ</div>` : '<div class="muted" style="padding:8px 0">วันนี้ไม่มีรอบตามตาราง</div>'}
     ${busy ? '' : `<div style="margin-top:8px"><button class="secondary small" onclick="runDepart('${myTruck.id}','',${nextRound})">ออกรถรอบพิเศษ (รอบ ${nextRound})</button></div>`}
     <div class="muted" style="margin-top:8px;border-top:1px solid var(--line);padding-top:6px">ผลงานเดือนนี้: บันทึกเที่ยวแล้ว <b>${fmt(done)}</b> เที่ยว${sched ? ` จากรอบตามตารางถึงวันนี้ ${fmt(sched)} รอบ` : ''}</div></div>`;
 }
@@ -1698,8 +1738,8 @@ async function pagePublic(view) {
   if (S.pubView === 'status' && S.pub && Date.now() - S.pub._at > 120000) await loadPublic(true);   // DEC-149 มุมมองสถานะต้องสดกว่า 5 นาที
   return pageDashOverview(view);
 }
-const pubSelector = () => { const ms = (S.pub && S.pub.munis) || [];
-  return `<div class="card row" style="justify-content:space-between"><div class="row" style="gap:8px"><label style="margin:0" for="pubMuni">เทศบาล</label><select id="pubMuni" style="max-width:340px" onchange="S.pubMuni=this.value||null;render()">${ms.length > 1 ? '<option value="">ทุกเทศบาลที่เข้าร่วม</option>' : ''}${ms.map(m => `<option value="${m.id}" ${m.id === S.pubMuni ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div><span class="muted">ข้อมูลสาธารณะ ไม่ต้องเข้าสู่ระบบ · เจ้าหน้าที่ <a href="#login">เข้าสู่ระบบ</a></span></div>`; };
+const pubSelector = (allowAll = true, cur = S.pubMuni) => { const ms = (S.pub && S.pub.munis) || [];   // DEC-162 หน้าที่คำนวณได้ทีละเทศบาล (ผลงาน) ไม่มีตัวเลือกทุกเทศบาล
+  return `<div class="card row" style="justify-content:space-between"><div class="row" style="gap:8px"><label style="margin:0" for="pubMuni">เทศบาล</label><select id="pubMuni" style="max-width:340px" onchange="S.pubMuni=this.value||null;render()">${ms.length > 1 && allowAll ? '<option value="">ทุกเทศบาลที่เข้าร่วม</option>' : ''}${ms.map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div><span class="muted">ข้อมูลสาธารณะ ไม่ต้องเข้าสู่ระบบ · เจ้าหน้าที่ <a href="#login">เข้าสู่ระบบ</a></span></div>`; };
 async function loadDashData() {
   if (!S.me) { const d = S.pub || { places: [], bins: [], roads: [], msum: [] }, f = r => !S.pubMuni || r.municipality_id === S.pubMuni; const places = d.places.filter(f), ids = new Set(places.map(p => p.id)); return { places, bins: d.bins.filter(b => ids.has(b.place_id)), roads: d.roads.filter(f), msum: d.msum.filter(f) }; }
   const [places, bins, roads, msum] = await Promise.all([
@@ -1988,7 +2028,7 @@ async function pagePerf(view) {
   const d = S._perf = await perfData(mid), fyNow = fyOfYm(ymOf(new Date())), card = (v, l, sub) => `<div class="kpi"><div class="v" style="font-size:22px">${v}</div><div class="l">${l}${sub ? `<br><span>${sub}</span>` : ''}</div></div>`;
   const period = `<div class="row" style="gap:8px">${chips('perfKind', [['y', '12 เดือนล่าสุด'], ['fy', 'ปีงบประมาณ']], d.sel.kind, 'sm')}${d.sel.kind === 'fy' ? `<select style="width:auto" aria-label="ปีงบประมาณ" onchange="S._perfSel.fy=+this.value;render()">${[fyNow, fyNow - 1, fyNow - 2].map(y => `<option value="${y}" ${y === d.sel.fy ? 'selected' : ''}>ปีงบ ${y}</option>`).join('')}</select>` : ''}</div>`;
   const tCO2 = (d.kgT + d.kgL) / 1000, hasRows = d.rows.some(x => x.trips || x.kgT || x.kgL);
-  view.innerHTML = `${pub ? pubSelector() : scopeSelector() + dashTabs('perf')}<div class="card"><div class="row" style="justify-content:space-between"><div style="font-size:18px;font-weight:700;color:${DASH.navy}">ผลงานการเก็บขนขยะ</div>${period}</div>
+  view.innerHTML = `${pub ? pubSelector(false, mid) : scopeSelector() + dashTabs('perf')}<div class="card"><div class="row" style="justify-content:space-between"><div style="font-size:18px;font-weight:700;color:${DASH.navy}">ผลงานการเก็บขนขยะ</div>${period}</div>
     <div class="muted">${esc(d.m.name || '')} · ${esc(perfLabel(d.sel))}${d.first ? ` · นับตั้งแต่เดือนแรกที่มีบันทึกเที่ยววิ่ง (${esc(monthTh(d.first))})` : ' · ยังไม่มีบันทึกเที่ยววิ่ง แสดงเฉพาะเดือนนี้'} · ข้อมูลที่เปิดเผยต่อสาธารณะ · รายละเอียดรายเส้นทางหรือรายคัน ขอได้จาก admin ของเทศบาล</div>
     <div class="kpis" style="margin-top:10px">${card(fmt(d.trips), 'เที่ยวเก็บขน', 'ตามบันทึกเที่ยววิ่ง')}${card(fmt1(d.tons), 'ตันขยะที่นำไปกำจัด', d.unweighed ? `${fmt(d.unweighed)} เที่ยวยังไม่ทราบน้ำหนัก` : 'จากใบชั่ง/ยอดรายเดือน')}${card(fmt(Math.round(d.km)), 'กม. วิ่งตามแผน', 'ระยะทางเส้นทาง × วันวิ่ง')}${card(fmt2(tCO2), 'tCO2e รวม', `รถ ${fmt2(d.kgT / 1000)} · ฝังกลบ ${fmt2(d.kgL / 1000)}`)}${card(fmt(d.ms.places || 0), 'จุดวางถัง', `${fmt(d.ms.total_bins || 0)} ใบ · ${fmt(d.ms.total_liters || 0)} ลิตร`)}</div>
     ${carbonReviewBanner()}<div class="row" style="margin-top:10px"><button class="secondary small" onclick="printPerf()">${ICON.print} พิมพ์ / บันทึก PDF (1 หน้า)</button></div></div>
@@ -2927,7 +2967,7 @@ async function pageAdmin(view) {
     beforeSave: p => { if (p.round_no != null && !(Number.isInteger(p.round_no) && p.round_no >= 1 && p.round_no <= 9)) return 'รอบที่ ต้องเป็นเลข 1–9'; for (const k of ['valid_from', 'valid_to']) if (p[k] && !/^\d{4}-\d{2}-\d{2}$/.test(p[k])) return 'รูปแบบวันที่ต้องเป็น ปี-เดือน-วัน เช่น 2026-12-30'; if (p.valid_from && p.valid_to && p.valid_to < p.valid_from) return 'วันสิ้นสุดต้องไม่ก่อนวันเริ่ม'; },
     rowBtns: r => ` <a class="btn small secondary" style="text-decoration:none" href="#route-edit/${r.id}">แก้เส้นทาง</a>` };
   SPECS.app_user = { table: 'app_user', title: 'บัญชีผู้ใช้', help: 'admin-users', canEdit: r => r.role !== 'super_admin' && (isSuper() || ['recorder', 'driver', 'supervisor'].includes(r.role)), intro: 'ผู้บันทึก = เพิ่ม/แก้จุดและถัง · คนขับรถ = กรอกเที่ยววิ่งของรถที่ผูก · หัวหน้าพนักงาน = กรอกเที่ยวแทนทุกคัน + สิทธิ์ผู้บันทึก · admin ยกเลิกข้อมูลได้และจัดการถนน รถ เส้นทาง · ลืมรหัสผ่าน → "รีเซ็ตรหัส"', eq: { municipality_id: mid }, noAdd: true, cols: [{ key: 'display_name', label: 'ชื่อแสดง', required: true }, { key: 'username', label: 'ชื่อล็อกอิน', readonly: true }, { key: 'role', label: 'บทบาท', type: 'select', readonly: true, options: () => [{ value: 'admin', label: 'admin เทศบาล' }, { value: 'recorder', label: 'ผู้บันทึก' }, { value: 'driver', label: 'คนขับรถ' }, { value: 'supervisor', label: 'หัวหน้าพนักงาน' }] }, { key: 'truck_id', label: 'รถที่ผูก (คนขับ)', short: 'รถ (คนขับ)', type: 'select', nullable: true, nullLabel: '— ยังไม่ผูกรถ —', showIf: r => r.role === 'driver', options: () => trucks.map(t => ({ value: t.id, label: t.code + (t.plate_no ? ' · ' + t.plate_no : '') })) }, { key: 'password_issued_at', label: 'รหัสออกเมื่อ', short: 'รหัสออก', type: 'ts', readonly: true }, { key: 'status', label: 'สถานะ', type: 'status' }], extraBtn: `<button class="small secondary" onclick="provisionAsk('${mid}')" title="ติ๊กบัญชีที่จะตั้งรหัสใหม่ แล้วพิมพ์ใบส่งมอบ/บันทึก PDF">ออกใบส่งมอบ</button> <button class="small" onclick="userForm('${mid}')">＋ เพิ่มบัญชี</button>`, rowBtns: r => r.id !== S.me.id ? ` <button class="small secondary" onclick="resetPw('${r.id}','${esc(r.username)}','${r.role}')">รีเซ็ตรหัส</button>${r.role !== 'super_admin' && (isSuper() || ['recorder', 'driver', 'supervisor'].includes(r.role)) ? ` <button class="small danger" onclick="delUserAsk('${r.id}','${esc(r.username)}')">ลบ</button>` : ''}` : '' };
-  const tabs = [['start', 'เริ่มต้นใช้งาน'], ['check', 'ตรวจความครบ'], ['roads', 'ถนนและซอย'], ['fleet', 'รถและเส้นทาง'], ['fuel', 'น้ำมันรถ'], ['users', 'บัญชีผู้ใช้'], ['settings', 'ตั้งค่าเทศบาล']];
+  const tabs = [['start', 'เริ่มต้นใช้งาน'], ['check', 'ตรวจความครบ'], ['roads', 'ถนนและซอย'], ['fleet', 'รถและเส้นทาง'], ['fuel', 'น้ำมันรถ'], ['users', 'บัญชีผู้ใช้'], ['settings', 'ตั้งค่าเทศบาล'], ['data', 'ข้อมูลและ API']];
   const nav = `<nav class="subtabs">${tabs.map(([k, l]) => `<a href="#admin/${k}" class="${tab === k ? 'active' : ''}">${l}</a>`).join('')}</nav>`;
   let body = '';
   if (tab === 'roads') body = `<div class="card"><div class="row" style="justify-content:space-between"><div><b>ยังไม่มีถนนที่ต้องการ?</b> <span class="muted">ดึงชื่อถนนและซอยในเขตเทศบาลจากแผนที่ OpenStreetMap ได้ทุกเมื่อ (ไม่เพิ่มซ้ำ) หรือกด "เพิ่ม" ในตารางเพื่อพิมพ์เอง</span></div><button class="small secondary" onclick="adminImportRoads()">ดึงถนน/ซอยจาก OpenStreetMap</button></div></div>` + (await crudSection(SPECS.road)) + (await crudSection(SPECS.soi));
@@ -2943,6 +2983,7 @@ async function pageAdmin(view) {
   else if (tab === 'users') body = await crudSection(SPECS.app_user);
   else if (tab === 'settings') body = await adminSettings(muni);
   else if (tab === 'check') body = await adminCheck(mid);
+  else if (tab === 'data') body = await dataPage('admin', mid);   // DEC-162
   else body = adminStart(muni);
   view.innerHTML = scopeSelector() + `<div class="banner info">เทศบาล ${esc(muni.code)} · ${esc(muni.name)} · เพดานผู้บันทึก ${muni.max_recorders} บัญชี</div>` + nav + body;
   if (S._fixOpen) { const f = S._fixOpen; S._fixOpen = null; const sp = SPECS[f.table]; if (sp && sp._rows && sp._rows.some(x => x.id === f.id)) crudForm(f.table, f.id); }   // DEC-129 กด "แก้" จากหน้าตรวจความครบ → เปิดฟอร์มของรายการนั้นทันที
@@ -3077,7 +3118,7 @@ async function adminSettings(muni) {
     <label for="mu_note2">หมายเหตุของเทศบาล (เห็นเฉพาะ admin)${fh('*.note')}</label><textarea id="mu_note2" rows="2">${esc(muni.note || '')}</textarea>
     <div class="row" style="margin-top:12px"><button onclick="saveMuniSettings('${muni.id}')">บันทึกการตั้งค่า</button></div>
     <div class="muted" style="margin-top:8px">ข้อมูลอื่นของเทศบาล (ชื่อ รหัส เพดานบัญชี) แก้ได้เฉพาะเจ้าของโครงการที่เมนู "ส่วนกลาง"</div></div>
-    ${reportCfgCard(muni)}${await statusCfgCard(muni)}${publicRoutesCard(muni)}${compCard(muni)}`;
+    ${reportCfgCard(muni)}${await statusCfgCard(muni)}${publicRoutesCard(muni)}${publicExportCard(muni)}${compCard(muni)}`;
 }
 document.addEventListener('change', e => { if (e.target && e.target.id === 'cmp_ct') cmpApply(); });
 // DEC-124 องค์ประกอบขยะของเทศบาล (ร้อยละโดยน้ำหนักเปียก) — ใช้เฉพาะแถว "วิธี CFO ข้อ 6.6" ในภาคผนวกงานวิจัย ไม่เปลี่ยนตัวเลขหลัก
@@ -3682,7 +3723,7 @@ async function pageSuper(view) {
   SPECS.truck_type = { table: 'truck_type', title: 'ประเภทรถ', order: ['sort_order'], intro: 'ทุกประเภทต้องอยู่ในหมวดรถตายตัว (ใช้แยกรายงานและอัตราสิ้นเปลืองตั้งต้น) · admin เทศบาลเลือกได้เฉพาะรายการนี้ เพิ่มเองไม่ได้', cols: [{ key: 'name', label: 'ชื่อ', required: true }, { key: 'category', label: 'หมวดรถ', type: 'select', options: () => TRUCK_CATS.map(([v, l]) => ({ value: v, label: l })), def: () => 'compactor' }, { key: 'capacity_liters', label: 'ความจุ (ลิตร)', type: 'number', nullable: true }, { key: 'default_fuel_economy', label: 'อัตราสิ้นเปลืองตั้งต้น (กม./หน่วย)', short: 'กม./หน่วย', type: 'number', nullable: true, hint: 'ใช้เมื่อรถคันนั้นไม่ได้กรอกอัตราของตัวเอง' }, { key: 'detail', label: 'รายละเอียด', nullable: true }, { key: 'sort_order', label: 'ลำดับ', type: 'number' }, { key: 'status', label: 'สถานะ', type: 'status' }] };
   SPECS.place_type = { table: 'place_type', title: 'ประเภทจุด', order: ['sort_order'], cols: [{ key: 'name', label: 'ชื่อ', required: true }, { key: 'sort_order', label: 'ลำดับ', type: 'number' }, { key: 'status', label: 'สถานะ', type: 'status' }] };
   SPECS.capacity_tier = { table: 'capacity_tier', title: 'เกณฑ์สีหมุด', intro: 'ระดับความจุของจุด 5 ระดับ ใช้สีเดียวกันทั้งระบบ · แก้แล้วมีผลทันทีทุกหน้า', order: ['sort_order'], cols: [{ key: 'label', label: 'ป้าย', required: true }, { key: 'min_liters', label: 'ตั้งแต่ (ลิตร)', type: 'number', required: true }, { key: 'max_liters', label: 'ถึง (ลิตร, ว่าง = ไม่จำกัด)', type: 'number', nullable: true }, { key: 'color', label: 'รหัสสี', type: 'color', required: true }, { key: 'sort_order', label: 'ลำดับ', type: 'number' }] };
-  const tabs = [['munis', 'เทศบาล'], ['masters', 'ตารางแม่'], ['settings', 'ค่าตั้งค่า'], ['health', 'สุขภาพระบบ'], ['guide', 'คู่มือเจ้าของโครงการ']];
+  const tabs = [['munis', 'เทศบาล'], ['masters', 'ตารางแม่'], ['settings', 'ค่าตั้งค่า'], ['health', 'สุขภาพระบบ'], ['data', 'ข้อมูลและ API'], ['guide', 'คู่มือเจ้าของโครงการ']];
   const nav = `<nav class="subtabs">${tabs.map(([k, l]) => `<a href="#super/${k}" class="${tab === k ? 'active' : ''}">${l}</a>`).join('')}</nav>`;
   let body = '';
   SPECS.emission_factor = { table: 'emission_factor', title: 'ค่าการปล่อยก๊าซเรือนกระจก (kgCO2e ต่อหน่วยเชื้อเพลิง)', order: ['sort_order'], intro: 'ใช้คำนวณการปล่อยของงานเก็บขนทุกเทศบาล · 1 ค่าตั้งต้นต่อชนิดเชื้อเพลิง · เมื่อ อบก. ออกฉบับใหม่ ให้เพิ่มแถวใหม่พร้อมฉบับ/หน้า แล้วย้ายค่าตั้งต้น · หน่วยต้องตรงกับช่องน้ำมันรายเดือน (ลิตร / กก. / kWh)',
@@ -3694,6 +3735,7 @@ async function pageSuper(view) {
   else if (tab === 'settings') body = superSettings();
   else if (tab === 'guide') body = superGuide();
   else if (tab === 'health') body = await superHealth();
+  else if (tab === 'data') body = await dataPage('super');   // DEC-162
   else body = await crudSection(SPECS.municipality);
   view.innerHTML = `${S._esriBanner || ''}<div class="banner info">ส่วนกลาง: ค่าที่นี่ใช้เหมือนกันทุกเทศบาล (DEC-079)</div>${(setting('asset_prices_status') || 'ประมาณการ') !== 'ยืนยันแล้ว' ? `<div class="banner warn">ราคามาตรฐานต่อใบและอายุใช้งานของประเภทถังเป็น <b>ค่าประมาณการตั้งต้น</b> (DEC-089) · ตรวจแล้วแก้ที่แท็บ "ตารางแม่ → ประเภทถัง" จากนั้นที่แท็บ "ค่าตั้งค่า" เลือก "ยืนยันแล้ว" เพื่อปิดป้ายเตือนบนแดชบอร์ด</div>` : ''}` + nav + body;
 }
@@ -4129,6 +4171,235 @@ const GUIDE_STEPS = [
 // =====================================================================
 // หน้า: เกี่ยวกับระบบ (DEC-103) — เครดิตโครงการวิจัยและผู้พัฒนา · เปิดได้โดยไม่ต้องล็อกอิน
 // =====================================================================
+// ---------- DEC-162 ข้อมูลและ API: ส่งออก 3 ระดับ (ข้อมูลเปิด · เทศบาล · แหล่งทุน) · ฝั่งฐานข้อมูลอยู่ใน sql/045 ----------
+const DS = [
+  { id: 'municipalities', l: 'เทศบาล', pub: 1, d: 'รหัส ชื่อ จังหวัด จำนวนจุด จำนวนถัง (สภาพปกติ) ความจุรวม (ลิตร) วันที่ข้อมูลล่าสุด' },
+  { id: 'places', l: 'จุดวางถังขยะ', pub: 1, geo: 1, d: 'รหัสจุด ชื่อ ประเภทจุด ถนน ซอย พิกัด จำนวนถังและความจุ (สภาพปกติ) ระดับสีหมุด วันที่ปรับปรุง · ไฟล์แผนที่มีรายการถังของแต่ละจุดด้วย' },
+  { id: 'bins', l: 'ถังในแต่ละจุด', pub: 1, d: 'รหัสจุด ประเภทถัง ลิตรต่อใบ จำนวนใบ ความจุรวม สภาพ (ปกติ ชำรุด หาย) ปีงบที่ซื้อ · ข้อมูลเปิดมีเฉพาะถังสภาพปกติและไม่มีปีงบ' },
+  { id: 'routes', l: 'เส้นทางเดินรถ', pub: 1, geo: 1, d: 'ชื่อเส้นทาง ประเภท รถและทะเบียน (ไม่มีในข้อมูลเปิด) วันวิ่ง (1 = จันทร์ … 7 = อาทิตย์) รอบที่ ช่วงวันที่ จุดออก ที่ทิ้ง จุดกลับ ระยะทางต่อรอบและรายช่วง (กม.) จำนวนจุดเก็บ เส้นทางตามถนน (LineString) · ข้อมูลเปิดมีเฉพาะเทศบาลที่เปิดแสดงเส้นทาง' },
+  { id: 'route_stops', l: 'ลำดับจุดเก็บในเส้นทาง', pub: 1, geo: 1, d: 'ชื่อเส้นทาง ลำดับ รหัสจุด ชื่อจุด พิกัด' },
+  { id: 'reports', l: 'เรื่องแจ้งจากประชาชน', pub: 1, geo: 1, d: 'รหัสเรื่อง รหัสจุด ประเภทปัญหา สถานะ จำนวนผู้แจ้ง เหตุผลปิดเรื่อง วันที่แจ้ง วันที่ปิด พิกัด · ไม่มีเบอร์โทร ชื่อ หรือรูป' },
+  { id: 'perf_monthly', l: 'ผลงานและการปล่อยก๊าซรายเดือน', pub: 1, web: 1, d: 'เดือน เที่ยว ตันขยะ กม. ตามแผน kgCO2e จากรถ จากการฝังกลบ และรวม (tCO2e) · ช่วงเวลาตามที่เลือกในหน้าผลงาน (ค่าเริ่มต้น 12 เดือนล่าสุด) · คำนวณแบบเดียวกับหน้าผลงาน จึงมีเฉพาะการดาวน์โหลดจากเว็บ' },
+  { id: 'emission_factors', l: 'ค่าการปล่อยที่ใช้คำนวณ', pub: 1, web: 1, d: 'รหัส ชนิด หน่วย kgCO2e ต่อหน่วย แหล่งอ้างอิง ฉบับ หน้า' },
+  { id: 'roads', l: 'สรุปรายถนน', d: 'ถนน จำนวนจุด จำนวนถัง ความจุรวม' },
+  { id: 'sites', l: 'จุดจอดรถและที่ทิ้ง', geo: 1, d: 'ชื่อ ชนิด (จุดจอด ที่ทิ้ง จุดพัก อื่น ๆ) พิกัด' },
+  { id: 'trucks', l: 'รถเก็บขยะ', d: 'รหัสรถ ทะเบียน ประเภทรถ ความจุ (ลิตร) ชนิดเชื้อเพลิง อัตราสิ้นเปลือง' },
+  { id: 'trips_monthly', l: 'เที่ยววิ่งรายเดือน', d: 'เดือน รถ เส้นทาง ที่ทิ้ง จำนวนเที่ยว เที่ยวที่มีน้ำหนัก น้ำหนักรวม (กก.) · ไม่มีชื่อคนขับหรือผู้บันทึก' },
+  { id: 'weights_monthly', l: 'ยอดชั่งรายเดือนของที่ทิ้ง', d: 'เดือน ที่ทิ้ง น้ำหนัก (กก.) เลขที่เอกสาร' }];
+const dsOf = id => DS.find(x => x.id === id) || { id, l: id };
+// ช่วงข้อมูลของแต่ละโหมด: pub = ข้อมูลเปิด · admin = เทศบาลของตน (ฐานข้อมูลบังคับเอง) · super = เทศบาลที่เลือก (null = ทั้งหมด)
+const dsCtx = mode => mode === 'pub' ? { pub: true, code: S._odMuni || null } : mode === 'super' ? { munis: S._exMunis || null } : { munis: null };
+const dsMids = ctx => ctx.pub ? ((S.pub && S.pub.munis) || []).filter(m => (S._odAllowed || []).includes(m.code) && (!ctx.code || m.code === ctx.code)).map(m => m.id)
+  : S.me.role === 'super_admin' ? (ctx.munis || S.munis.filter(m => m.status !== 'inactive').map(m => m.id)) : [S.me.municipality_id];
+async function dsRows(id, ctx) {
+  if (id === 'perf_monthly') { const out = []; for (const mid of dsMids(ctx)) { const d = await perfData(mid), code = muniOf(mid).code; for (const r of d.rows) out.push({ municipality_code: code, month: r.m, trips: r.trips, tons: +r.tons.toFixed(3), km_planned: +r.km.toFixed(1), kgco2e_transport: +r.kgT.toFixed(1), kgco2e_landfill: +r.kgL.toFixed(1), tco2e_total: +((r.kgT + r.kgL) / 1000).toFixed(3) }); } return out; }
+  if (id === 'emission_factors') { const ef = ctx.pub ? (S.pub.em_factors || []) : await api.list('emission_factor', { eq: { status: 'active' } }); return ef.map(e => ({ code: e.code, fuel_type: e.fuel_type, name: e.name, unit: e.unit, kgco2e_per_unit: e.kgco2e_per_unit, source: e.source || null, edition: e.edition || null, page_ref: e.page_ref || null })); }
+  const d = ctx.pub ? await api.rpc('public_data', { p_dataset: id, p_municipality: ctx.code }) : await api.rpc('export_data', { p_dataset: id, p_munis: ctx.munis });
+  let rows = d.rows || [];
+  if (id === 'places') { try { const bins = ctx.pub ? (await api.rpc('public_data', { p_dataset: 'bins', p_municipality: ctx.code })).rows : (await api.rpc('export_data', { p_dataset: 'bins', p_munis: ctx.munis })).rows; const by = {}; for (const b of bins) (by[b.municipality_code + '|' + b.place_code] = by[b.municipality_code + '|' + b.place_code] || []).push(`${b.bin_type} × ${b.amount}${b.condition && b.condition !== 'ปกติ' ? ' (' + b.condition + ')' : ''}`); rows = rows.map(r => ({ ...r, bins_detail: (by[r.municipality_code + '|' + r.place_code] || []).join(' · ') || null })); } catch (_) {} }
+  return rows;
+}
+const csvCell = v => { if (v == null) return ''; const s = Array.isArray(v) ? v.join('|') : typeof v === 'object' ? JSON.stringify(v) : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+function toCsv(rows) { const cols = [...new Set(rows.flatMap(r => Object.keys(r)))].filter(k => k !== 'geometry'); return '\ufeff' + [cols.join(','), ...rows.map(r => cols.map(c => csvCell(r[c])).join(','))].join('\r\n') + '\r\n'; }
+const toGeoJSON = (id, rows, meta) => JSON.stringify({ type: 'FeatureCollection', name: id, metadata: meta, features: rows.filter(r => r.geometry).map(({ geometry, ...p }) => ({ type: 'Feature', geometry, properties: p })) });
+const xmlEsc = s => String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+function kmlGeom(g) {
+  const cs = a => a.map(p => `${p[0]},${p[1]}`).join(' ');
+  if (!g) return ''; if (g.type === 'Point') return `<Point><coordinates>${cs([g.coordinates])}</coordinates></Point>`;
+  if (g.type === 'LineString') return `<LineString><tessellate>1</tessellate><coordinates>${cs(g.coordinates)}</coordinates></LineString>`;
+  if (g.type === 'MultiLineString') return `<MultiGeometry>${g.coordinates.map(l => `<LineString><tessellate>1</tessellate><coordinates>${cs(l)}</coordinates></LineString>`).join('')}</MultiGeometry>`;
+  return '';
+}
+function toKml(id, rows) {
+  const line = rows.some(r => r.geometry && r.geometry.type !== 'Point'), name = r => r.name || r.route_name && (r.route_name + (r.seq != null ? ' · ' + r.seq + ' ' + (r.place_name || '') : '')) || r.report_code || r.place_code || '';
+  const pm = rows.filter(r => r.geometry).map(({ geometry, ...p }) => `<Placemark><name>${xmlEsc(name(p))}</name><styleUrl>#s</styleUrl><ExtendedData>${Object.entries(p).filter(([, v]) => v != null && v !== '').map(([k, v]) => `<Data name="${xmlEsc(k)}"><value>${xmlEsc(Array.isArray(v) ? v.join('|') : typeof v === 'object' ? JSON.stringify(v) : v)}</value></Data>`).join('')}</ExtendedData>${kmlGeom(geometry)}</Placemark>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>UBWast ${xmlEsc(dsOf(id).l)}</name><Style id="s">${line ? '<LineStyle><color>ff2e7d32</color><width>4</width></LineStyle>' : '<IconStyle><color>ff2e7d32</color></IconStyle>'}</Style>\n${pm}\n</Document></kml>`;
+}
+// ZIP แบบไม่บีบอัด (ไม่ต้องใช้ไลบรารีภายนอก)
+const CRC_T = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+const crc32 = b => { let c = 0xffffffff; for (let i = 0; i < b.length; i++) c = CRC_T[(c ^ b[i]) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+function zipFiles(files) {
+  const enc = new TextEncoder(), parts = [], cen = []; let off = 0; const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)), dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate());
+  for (const f of files) {
+    const nm = enc.encode(f.name), data = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(data);
+    const h = new DataView(new ArrayBuffer(30)); h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(10, dt, true); h.setUint16(12, dd, true); h.setUint32(14, crc, true); h.setUint32(18, data.length, true); h.setUint32(22, data.length, true); h.setUint16(26, nm.length, true); h.setUint16(28, 0, true);
+    parts.push(new Uint8Array(h.buffer), nm, data);
+    const c = new DataView(new ArrayBuffer(46)); c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(10, 0, true); c.setUint16(12, dt, true); c.setUint16(14, dd, true); c.setUint32(16, crc, true); c.setUint32(20, data.length, true); c.setUint32(24, data.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, off, true);
+    cen.push(new Uint8Array(c.buffer), nm); off += 30 + nm.length + data.length;
+  }
+  const cs = cen.reduce((a, x) => a + x.length, 0), e = new DataView(new ArrayBuffer(22)); e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, cs, true); e.setUint32(16, off, true);
+  return new Blob([...parts, ...cen, new Uint8Array(e.buffer)], { type: 'application/zip' });
+}
+function saveBlob(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500); }
+const dsScopeTag = ctx => ctx.pub ? (ctx.code || 'OPEN') : S.me.role === 'super_admin' ? (ctx.munis ? (ctx.munis.length === 1 ? muniOf(ctx.munis[0]).code : ctx.munis.length + 'MUNIS') : 'ALL') : (muniOf(S.me.municipality_id).code || 'MUNI');
+const dsStamp = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+const dsList = mode => DS.filter(x => mode === 'pub' ? x.pub : true);
+function dsReadme(mode, ctx, ids) {
+  return `UBWast · ข้อมูลส่งออก ${new Date().toLocaleString('th-TH')}\r\nขอบเขต: ${mode === 'pub' ? 'ข้อมูลเปิด' : mode === 'super' ? 'เจ้าของโครงการ/แหล่งทุน' : 'เทศบาล'} · ${dsScopeTag(ctx)}\r\nแหล่งที่มา: UBWast มหาวิทยาลัยราชภัฏอุบลราชธานี ${location.origin + location.pathname}\r\nเงื่อนไขการใช้: ${location.origin + location.pathname}#terms\r\nคำอธิบายชุดข้อมูลและฟิลด์: ${location.origin + location.pathname}#api\r\n\r\n` +
+    ids.map(id => `${id} · ${dsOf(id).l}\r\n  ${dsOf(id).d}`).join('\r\n') + '\r\n\r\nหมายเหตุ: CSV เป็น UTF-8 เปิดใน Excel ได้ทันที · ค่าที่เป็นรายการคั่นด้วย | · พิกัดเป็น WGS84 (EPSG:4326) · เวลาเป็น UTC\r\n';
+}
+async function dsDownload(id, ff, mode) {
+  const ctx = dsCtx(mode), tag = dsScopeTag(ctx), base = `ubwast_${id}_${tag}_${dsStamp()}`;
+  try { toast('กำลังเตรียมไฟล์…'); const rows = await dsRows(id, ctx); if (!rows.length) return toast('ชุดข้อมูลนี้ยังไม่มีข้อมูลในขอบเขตที่เลือก', true);
+    const meta = { dataset: id, scope: tag, generated_at: new Date().toISOString(), source: 'UBWast มหาวิทยาลัยราชภัฏอุบลราชธานี', terms: location.origin + location.pathname + '#terms' };
+    if (ff === 'csv') saveBlob(base + '.csv', new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8' }));
+    else if (ff === 'geojson') saveBlob(base + '.geojson', new Blob([toGeoJSON(id, rows, meta)], { type: 'application/geo+json' }));
+    else saveBlob(base + '.kml', new Blob([toKml(id, rows)], { type: 'application/vnd.google-earth.kml+xml' }));
+    toast(`ดาวน์โหลด ${dsOf(id).l} แล้ว (${fmt(rows.length)} แถว)`);
+  } catch (e) { fail(e, 'ดาวน์โหลดไม่สำเร็จ'); }
+}
+async function dsDownloadAll(kind, mode) {   // kind: csv = CSV ทุกชุด · map = GeoJSON + KML ทุกชุดแผนที่
+  const ctx = dsCtx(mode), tag = dsScopeTag(ctx), ids = dsList(mode).filter(x => kind === 'csv' || x.geo).map(x => x.id), files = [], skipped = [];
+  try { toast('กำลังรวมไฟล์… อาจใช้เวลาสักครู่');
+    for (const id of ids) { let rows; try { rows = await dsRows(id, ctx); } catch (e) { skipped.push(dsOf(id).l); continue; } if (!rows.length) continue;
+      if (kind === 'csv') files.push({ name: `${id}.csv`, data: toCsv(rows) });
+      else { files.push({ name: `${id}.geojson`, data: toGeoJSON(id, rows, { dataset: id, scope: tag, generated_at: new Date().toISOString() }) }, { name: `${id}.kml`, data: toKml(id, rows) }); } }
+    if (!files.length) return toast('ยังไม่มีข้อมูลในขอบเขตที่เลือก', true);
+    files.push({ name: 'README.txt', data: dsReadme(mode, ctx, files.map(f => f.name.split('.')[0]).filter((v, i, a) => a.indexOf(v) === i && v !== 'README')) });
+    saveBlob(`ubwast_${kind === 'csv' ? 'csv' : 'map'}_${tag}_${dsStamp()}.zip`, zipFiles(files));
+    toast(`ดาวน์โหลดแล้ว ${files.length - 1} ไฟล์${skipped.length ? ' · ข้าม: ' + skipped.join(', ') : ''}`);
+  } catch (e) { fail(e, 'ดาวน์โหลดไม่สำเร็จ'); }
+}
+function dsTable(mode) {
+  const rows = dsList(mode).map(x => `<tr><td><b>${esc(x.l)}</b><div class="muted" style="font-size:13px">${esc(x.d)}</div></td><td style="white-space:nowrap"><button class="secondary small" onclick="dsDownload('${x.id}','csv','${mode}')">CSV</button>${x.geo ? ` <button class="secondary small" onclick="dsDownload('${x.id}','geojson','${mode}')">GeoJSON</button> <button class="secondary small" onclick="dsDownload('${x.id}','kml','${mode}')">KML</button>` : ''}</td></tr>`).join('');
+  return `<div class="card"><div class="row" style="justify-content:space-between;align-items:flex-start"><div><h4 style="margin:0">ดาวน์โหลดข้อมูล</h4><div class="muted">CSV เปิดใน Excel หรือ Google Sheets · GeoJSON เปิดใน QGIS · KML เปิดใน Google Earth หรือ Google My Maps · ข้อมูลล่าสุด ณ เวลาที่กด</div></div>
+    <div class="row" style="gap:6px"><button onclick="dsDownloadAll('csv','${mode}')">CSV ทุกชุด (zip)</button><button class="secondary" onclick="dsDownloadAll('map','${mode}')">ไฟล์แผนที่ทุกชุด (zip)</button></div></div>
+    <div style="overflow:auto;margin-top:8px"><table><thead><tr><th>ชุดข้อมูล</th><th>ดาวน์โหลด</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+// ---- ระดับ 1: หน้าข้อมูลเปิด (ไม่ต้องเข้าสู่ระบบ) ----
+async function pageOpenData(view) {
+  let ms = []; try { ms = (await api.rpc('public_data', { p_dataset: 'municipalities' })).rows || []; }
+  catch (e) { console.warn(e); return view.innerHTML = `<div class="card"><h3 style="margin-top:0">ข้อมูลเปิด</h3><div class="muted">ยังไม่เปิดให้บริการ · กำลังเตรียมระบบ</div><a href="#api">อ่านคู่มือ API</a></div>`; }
+  S._odAllowed = ms.map(m => m.municipality_code); if (S._odMuni && !S._odAllowed.includes(S._odMuni)) S._odMuni = null;
+  const sel = ms.length ? `<div class="row" style="gap:8px;margin-top:8px"><label style="margin:0" for="odMuni">เทศบาล</label><select id="odMuni" style="max-width:340px" onchange="S._odMuni=this.value||null;render()">${ms.length > 1 ? '<option value="">ทุกเทศบาลที่อนุญาต</option>' : ''}${ms.map(m => `<option value="${esc(m.municipality_code)}" ${m.municipality_code === S._odMuni ? 'selected' : ''}>${esc(m.municipality_name)}</option>`).join('')}</select></div>` : '';
+  view.innerHTML = `<div class="card"><h3 style="margin-top:0">ข้อมูลเปิด</h3><p style="margin:4px 0">ดาวน์โหลดข้อมูลชุดเดียวกับที่หน้าแรกแสดง ไม่ต้องเข้าสู่ระบบ · มีเฉพาะเทศบาลที่อนุญาตให้ส่งออกข้อมูล${ms.length ? ` (${fmt(ms.length)} แห่ง)` : ''} · ไม่มีข้อมูลส่วนบุคคล</p>${ms.length ? sel : '<div class="banner info" style="margin-top:8px">ยังไม่มีเทศบาลที่อนุญาตให้ดาวน์โหลดข้อมูล</div>'}</div>
+    ${ms.length ? dsTable('pub') : ''}
+    <div class="card"><b>นักพัฒนาและหน่วยงาน</b><div class="muted">ดึงข้อมูลชุดนี้เข้าระบบอื่นโดยตรงได้ผ่าน API · อ่าน<a href="#api">คู่มือ API</a> · การนำไปใช้ต้องเป็นไปตาม<a href="#terms">นโยบายข้อมูลและสิทธิ์</a></div></div>`;
+}
+// ---- ระดับ 2–3: กุญแจ API ----
+async function apiKeysCard(mode, mid) {
+  let keys; try { keys = await api.rpc('api_key_list'); } catch (e) { return `<div class="card"><h4 style="margin-top:0">กุญแจ API</h4><div class="muted">ยังใช้ไม่ได้ · เจ้าของโครงการต้องรันไฟล์ sql/045_data_export_api.sql ก่อน</div></div>`; }
+  S._keys = keys; const isSup = mode === 'super';
+  const scope = k => k.kind === 'municipality' ? `เทศบาล ${esc(k.municipality_code || '')}` : `แหล่งทุน · ${k.scope_codes && k.scope_codes.length ? esc(k.scope_codes.join(', ')) : 'ทุกเทศบาล'}`;
+  const rows = keys.map(k => `<tr><td><b>${esc(k.name)}</b><div class="muted mono" style="font-size:12px">${esc(k.key_prefix)}…</div></td><td>${scope(k)}</td>
+    <td>${k.enabled ? '<span class="pill" style="background:#dcfce7;color:#166534">เปิด</span>' : '<span class="pill" style="background:#fee2e2;color:#991b1b">ปิด</span>'}${k.expires_on ? `<div class="muted" style="font-size:12px">หมดอายุ ${esc(k.expires_on)}</div>` : ''}</td>
+    <td class="num">${fmt(k.calls_today)} / ${fmt(k.daily_limit)}</td><td class="num">${fmt(k.total_calls)}</td><td>${k.last_used_at ? esc(new Date(k.last_used_at).toLocaleString('th-TH')) : '—'}</td>
+    <td style="white-space:nowrap"><button class="small ${k.enabled ? 'secondary' : ''}" onclick="apiKeyToggle('${k.id}',${!k.enabled})">${k.enabled ? 'ปิดการเชื่อมต่อ' : 'เปิดการเชื่อมต่อ'}</button> <button class="small secondary" onclick="apiKeyEdit('${k.id}','${mode}')">แก้</button></td></tr>`).join('');
+  return `<div class="card"><div class="row" style="justify-content:space-between"><h4 style="margin:0">กุญแจ API ${isSup ? '(ทุกเทศบาลและแหล่งทุน)' : 'ของเทศบาล'}</h4><button onclick="apiKeyNew('${mode}','${mid || ''}')">＋ สร้างกุญแจ</button></div>
+    <div class="muted">ระบบภายนอกใช้กุญแจดึงข้อมูลล่าสุดได้ทุกเมื่อ (อ่านอย่างเดียว) · ${isSup ? 'กุญแจแหล่งทุนใช้กุญแจเดียว เลือกเทศบาลที่เห็นได้ภายหลังโดยไม่ต้องเปลี่ยนกุญแจ' : 'กุญแจของเทศบาลเห็นเฉพาะข้อมูลของเทศบาลนี้'} · ปิดการเชื่อมต่อได้ทันที · ระบบบันทึกการเรียกทุกครั้ง · <a href="#api">คู่มือ API</a></div>
+    ${keys.length ? `<div style="overflow:auto;margin-top:8px"><table><thead><tr><th>กุญแจ</th><th>เห็นข้อมูลของ</th><th>สถานะ</th><th class="num">วันนี้ / โควตา</th><th class="num">ทั้งหมด</th><th>ใช้ล่าสุด</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="muted" style="margin-top:8px">ยังไม่มีกุญแจ</div>'}</div>`;
+}
+const muniChecks = (name, sel) => `<div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px 10px">${S.munis.filter(m => m.status !== 'inactive').map(m => `<label class="pick-opt"><input type="checkbox" name="${name}" value="${m.id}" ${!sel || sel.includes(m.id) ? 'checked' : ''}> <span>${esc(m.code)} · ${esc(m.name)}</span></label>`).join('')}</div>`;
+const checkedIds = name => [...document.querySelectorAll(`input[name="${name}"]:checked`)].map(x => x.value);
+function apiKeyNew(mode, mid) {
+  const isSup = mode === 'super';
+  openModal(`<h3 style="margin-top:0">สร้างกุญแจ API</h3>
+    <label>ชื่อกุญแจ (บอกว่าให้ระบบใด)</label><input id="ak_name" maxlength="120" placeholder="${isSup ? 'เช่น ระบบติดตามผลของแหล่งทุน' : 'เช่น ระบบ GIS ของเทศบาล'}">
+    ${isSup ? `<label>ชนิด</label><select id="ak_kind" onchange="$('#ak_mu').style.display=this.value==='municipality'?'':'none';$('#ak_fu').style.display=this.value==='funder'?'':'none'"><option value="funder">แหล่งทุน (เลือกได้หลายเทศบาล)</option><option value="municipality">เทศบาล (เทศบาลเดียว)</option></select>
+      <div id="ak_mu" style="display:none"><label>เทศบาล</label><select id="ak_muni">${S.munis.filter(m => m.status !== 'inactive').map(m => `<option value="${m.id}">${esc(m.code)} · ${esc(m.name)}</option>`).join('')}</select></div>
+      <div id="ak_fu"><label class="pick-opt"><input type="checkbox" id="ak_all" checked onchange="$('#ak_pick').style.display=this.checked?'none':''"> <span><b>ทุกเทศบาล</b> (รวมเทศบาลที่เข้าร่วมภายหลังโดยอัตโนมัติ)</span></label><div id="ak_pick" style="display:none">${muniChecks('ak_m', [])}</div></div>` : ''}
+    <div class="row"><div><label>โควตาต่อวัน (ครั้ง)</label><input id="ak_lim" type="number" min="1" max="100000" value="2000" style="max-width:140px"></div><div><label>หมดอายุ (ไม่บังคับ)</label><input id="ak_exp" type="date"></div></div>
+    <div class="row" style="margin-top:12px"><button onclick="apiKeyCreate('${mode}','${mid}')">สร้างกุญแจ</button><button class="secondary" onclick="closeModal()">ยกเลิก</button></div>`);
+}
+async function apiKeyCreate(mode, mid) {
+  const name = $('#ak_name').value.trim(); if (!name) return needField('#ak_name', 'ใส่ชื่อกุญแจ');
+  const kind = mode === 'super' ? $('#ak_kind').value : 'municipality', all = kind === 'funder' && $('#ak_all').checked, scope = kind === 'funder' && !all ? checkedIds('ak_m') : null;
+  if (scope && !scope.length) return toast('เลือกเทศบาลอย่างน้อย 1 แห่ง', true);
+  try { const r = await api.rpc('api_key_create', { p_name: name, p_kind: kind, p_municipality: kind === 'municipality' ? (mode === 'super' ? $('#ak_muni').value : mid) : null, p_scope: scope, p_daily_limit: +$('#ak_lim').value || 2000, p_expires_on: $('#ak_exp').value || null });
+    S._newKey = r.key;
+    openModal(`<h3 style="margin-top:0">กุญแจ API ใหม่</h3><div class="banner warn"><b>คัดลอกเก็บไว้ตอนนี้ ระบบจะไม่แสดงกุญแจนี้อีก</b> · ส่งให้ผู้ดูแลระบบปลายทางผ่านช่องทางที่ปลอดภัย · ห้ามโพสต์ในกลุ่มแชทหรือเว็บสาธารณะ · ถ้ากุญแจรั่ว ให้ปิดการเชื่อมต่อแล้วสร้างใหม่</div>
+      <div class="mono" style="word-break:break-all;background:#f6f7f9;padding:10px;border-radius:8px;margin:8px 0">${esc(r.key)}</div>
+      <div class="row"><button onclick="copyText(S._newKey,'กุญแจ')">คัดลอกกุญแจ</button><button class="secondary" onclick="S._newKey=null;closeModal();render()">เสร็จแล้ว</button></div>`);
+  } catch (e) { fail(e, 'สร้างกุญแจไม่สำเร็จ'); }
+}
+async function apiKeyToggle(id, on) {
+  const k = (S._keys || []).find(x => x.id === id); if (!on && !confirm(`ปิดการเชื่อมต่อของกุญแจ "${k ? k.name : ''}"?\nระบบที่ใช้กุญแจนี้จะดึงข้อมูลไม่ได้ทันที จนกว่าจะเปิดอีกครั้ง`)) return;
+  try { await api.rpc('api_key_update', { p_id: id, p_enabled: on }); toast(on ? 'เปิดการเชื่อมต่อแล้ว' : 'ปิดการเชื่อมต่อแล้ว'); render(); } catch (e) { fail(e, 'บันทึกไม่สำเร็จ'); }
+}
+function apiKeyEdit(id, mode) {
+  const k = (S._keys || []).find(x => x.id === id); if (!k) return; const fu = k.kind === 'funder' && mode === 'super';
+  openModal(`<h3 style="margin-top:0">แก้กุญแจ ${esc(k.key_prefix)}…</h3><label>ชื่อกุญแจ</label><input id="ake_name" maxlength="120" value="${esc(k.name)}">
+    ${fu ? `<label>เทศบาลที่เห็นข้อมูล</label><label class="pick-opt"><input type="checkbox" id="ake_all" ${k.scope_munis ? '' : 'checked'} onchange="$('#ake_pick').style.display=this.checked?'none':''"> <span><b>ทุกเทศบาล</b></span></label><div id="ake_pick" style="${k.scope_munis ? '' : 'display:none'}">${muniChecks('ake_m', k.scope_munis || [])}</div>` : ''}
+    <div class="row"><div><label>โควตาต่อวัน (ครั้ง)</label><input id="ake_lim" type="number" min="1" max="100000" value="${k.daily_limit}" style="max-width:140px"></div><div><label>หมดอายุ (ว่าง = ไม่หมดอายุ)</label><input id="ake_exp" type="date" value="${esc(k.expires_on || '')}"></div></div>
+    <div class="row" style="margin-top:12px"><button onclick="apiKeySave('${id}',${fu})">บันทึก</button><button class="secondary" onclick="closeModal()">ยกเลิก</button></div>`);
+}
+async function apiKeySave(id, fu) {
+  const all = fu && $('#ake_all').checked, scope = fu && !all ? checkedIds('ake_m') : null; if (scope && !scope.length) return toast('เลือกเทศบาลอย่างน้อย 1 แห่ง', true);
+  const exp = $('#ake_exp').value;
+  try { await api.rpc('api_key_update', { p_id: id, p_name: $('#ake_name').value.trim() || null, p_scope: scope, p_scope_all: !!all, p_daily_limit: +$('#ake_lim').value || null, p_expires_on: exp || null, p_clear_expiry: !exp }); closeModal(); toast('บันทึกกุญแจแล้ว'); render(); } catch (e) { fail(e, 'บันทึกไม่สำเร็จ'); }
+}
+// ---- หน้า "ข้อมูลและ API" ของ admin เทศบาล (#admin/data) และเจ้าของโครงการ (#super/data) ----
+async function dataPage(mode, mid) {
+  const sup = mode === 'super', act = S.munis.filter(m => m.status !== 'inactive');
+  const pick = sup ? `<div class="card"><h4 style="margin-top:0">เทศบาลที่จะดาวน์โหลด</h4><label class="pick-opt"><input type="checkbox" id="ex_all" ${S._exMunis ? '' : 'checked'} onchange="S._exMunis=this.checked?null:[];render()"> <span><b>ทุกเทศบาล</b> (${fmt(act.length)} แห่ง)</span></label>
+    ${S._exMunis ? `<div style="margin-top:6px">${muniChecks('ex_m', S._exMunis)}</div><div class="row" style="margin-top:6px"><button class="small" onclick="S._exMunis=checkedIds('ex_m');if(!S._exMunis.length){S._exMunis=[];toast('เลือกเทศบาลอย่างน้อย 1 แห่ง',true)}else toast('เลือกแล้ว '+S._exMunis.length+' แห่ง')">ใช้รายการที่เลือก</button><span class="muted">ใช้อยู่: ${S._exMunis.length ? S._exMunis.map(id => esc(muniOf(id).code)).join(', ') : 'ยังไม่ได้เลือก'}</span></div>` : ''}</div>` : '';
+  return `<div class="card"><h3 style="margin-top:0">ข้อมูลและ API</h3><div class="muted">${sup ? 'ดาวน์โหลดข้อมูลของเทศบาลที่เลือกหรือทั้งหมด และออกกุญแจ API ให้แหล่งทุนหรือเทศบาล' : `ดาวน์โหลดข้อมูลทั้งหมดของ ${esc(muniOf(mid).name || '')} และออกกุญแจ API ให้ระบบของเทศบาลดึงข้อมูลโดยตรง`} · ไม่มีเบอร์โทรผู้แจ้ง ชื่อผู้ใช้ หรือรหัสผ่านในข้อมูลส่งออก · <a href="#terms">นโยบายข้อมูลและสิทธิ์</a></div></div>
+    ${pick}${dsTable(mode)}${await apiKeysCard(mode, mid)}`;
+}
+// ---- การ์ดตั้งค่า admin: อนุญาตดาวน์โหลดข้อมูลเปิด ----
+function publicExportCard(muni) {
+  if (!('public_export' in muni)) return '';
+  const pd = muni.public_dashboard !== false;
+  return `<div class="card"><h4 style="margin-top:0">อนุญาตให้ดาวน์โหลดข้อมูลเปิด</h4>
+    <div class="muted">ค่าเริ่มต้นปิด · เปิดแล้ว ทุกคนดาวน์โหลดข้อมูลชุดเดียวกับที่หน้าแรกแสดงได้ที่หน้า <a href="#opendata" target="_blank">ข้อมูลเปิด</a> เป็น CSV และไฟล์แผนที่ และดึงผ่าน API ได้ · ไม่มีข้อมูลส่วนบุคคล ทะเบียนรถ หรือรายเที่ยว${pd ? '' : ' · <b>ต้องเปิด "แสดงข้อมูลบนหน้าแรก" ก่อน (ติดต่อเจ้าของโครงการ)</b>'}</div>
+    <label class="pick-opt" style="margin-top:6px"><input type="checkbox" id="pe_on" ${muni.public_export ? 'checked' : ''} ${pd ? '' : 'disabled'}> <span><b>อนุญาตให้ดาวน์โหลดข้อมูลเปิดของเทศบาลนี้</b></span></label>
+    <div class="row" style="margin-top:12px"><button onclick="savePublicExport('${muni.id}')" ${pd ? '' : 'disabled'}>บันทึก</button></div></div>`;
+}
+async function savePublicExport(mid) { try { await api.update('municipality', mid, { public_export: $('#pe_on').checked }); toast('บันทึกแล้ว · หน้าข้อมูลเปิดเปลี่ยนทันที'); S.cache.loaded = false; render(); } catch (e) { fail(e, 'บันทึกไม่สำเร็จ'); } }
+// ---- คู่มือ API (#api) และนโยบายข้อมูลและสิทธิ์ (#terms) · เปิดได้โดยไม่ต้องเข้าสู่ระบบ ----
+function pageApiDocs(view) {
+  const base = CONFIG.SUPABASE_URL + '/rest/v1/rpc/', pk = CONFIG.SUPABASE_PUBLISHABLE_KEY, pre = s => `<pre class="mono" style="white-space:pre-wrap;word-break:break-all;font-size:13px;background:#f6f7f9;padding:10px;border-radius:8px">${esc(s)}</pre>`;
+  const lv = x => x.pub ? 'ทุกระดับ' : 'เทศบาล · แหล่งทุน';
+  view.innerHTML = `<div class="card about"><h2 style="margin-top:0">API สำหรับเชื่อมต่อข้อมูล UBWast</h2>
+    <p>ระบบภายนอกดึงข้อมูลจุดวางถังขยะ ถัง เส้นทางรถ เที่ยววิ่ง และเรื่องแจ้ง ไปใช้ได้โดยตรง ข้อมูลเป็นค่าล่าสุดในฐานข้อมูล ณ เวลาที่เรียก อ่านอย่างเดียว และไม่มีข้อมูลส่วนบุคคล</p>
+    <h3>ระดับการเข้าถึง</h3>
+    <table><thead><tr><th>ระดับ</th><th>ใครใช้</th><th>ได้ข้อมูลของ</th><th>วิธีเข้าถึง</th></tr></thead><tbody>
+      <tr><td>1 ข้อมูลเปิด</td><td>ทุกคน</td><td>เทศบาลที่อนุญาตให้ดาวน์โหลด · เฉพาะข้อมูลที่หน้าแรกแสดง</td><td>หน้า <a href="#opendata">ข้อมูลเปิด</a> หรือ <span class="mono">public_data</span> ไม่ต้องใช้กุญแจ</td></tr>
+      <tr><td>2 เทศบาล</td><td>admin เทศบาลและระบบของเทศบาล</td><td>เทศบาลของตนเท่านั้น · ทุกชุดข้อมูล</td><td>เมนู ตั้งค่า → ข้อมูลและ API หรือ <span class="mono">api_v1</span> ด้วยกุญแจของเทศบาล</td></tr>
+      <tr><td>3 แหล่งทุน</td><td>แหล่งทุนของโครงการ</td><td>เทศบาลที่เจ้าของโครงการกำหนด หรือทั้งหมด · ทุกชุดข้อมูล</td><td><span class="mono">api_v1</span> ด้วยกุญแจที่เจ้าของโครงการออกให้ (กุญแจเดียว)</td></tr></tbody></table>
+    <h3>การเรียก</h3>
+    <p>ทุกคำขอส่งหัวข้อ <span class="mono">apikey</span> เป็นกุญแจสาธารณะของระบบ (publishable key ด้านล่าง ซึ่งเปิดเผยได้ ไม่ใช่กุญแจ API ของท่าน) · ผลลัพธ์เป็น JSON (UTF-8)</p>
+    ${pre(`ที่อยู่หลัก: ${base}\napikey: ${pk}`)}
+    <p><b>ระดับ 1 ข้อมูลเปิด</b> (GET ได้)</p>
+    ${pre(`curl "${base}public_data?p_dataset=places&p_municipality=UBN&p_format=geojson" \\\n  -H "apikey: ${pk}"`)}
+    <p><b>ระดับ 2–3 ด้วยกุญแจ API</b> (POST · ส่งกุญแจในเนื้อคำขอ ไม่ใส่ในลิงก์)</p>
+    ${pre(`curl -X POST "${base}api_v1" \\\n  -H "apikey: ${pk}" -H "Content-Type: application/json" \\\n  -d '{"p_key":"ubw_…","p_dataset":"routes","p_municipality":"UBN","p_format":"geojson"}'`)}
+    ${pre(`// JavaScript\nconst r = await fetch('${base}api_v1', { method: 'POST', headers: { apikey: '${pk}', 'Content-Type': 'application/json' },\n  body: JSON.stringify({ p_key: 'ubw_…', p_dataset: 'places', p_format: 'json' }) });\nconst data = await r.json();   // data.rows = รายการแถว`)}
+    ${pre(`# Python\nimport requests\nr = requests.post('${base}api_v1', headers={'apikey': '${pk}'},\n                  json={'p_key': 'ubw_…', 'p_dataset': 'trips_monthly'})\nrows = r.json()['rows']`)}
+    <h3>พารามิเตอร์</h3>
+    <table><tbody><tr><td class="mono">p_dataset</td><td>รหัสชุดข้อมูล (ตารางด้านล่าง) · บังคับ</td></tr><tr><td class="mono">p_municipality</td><td>รหัสเทศบาล เช่น UBN · ไม่ใส่ = ทุกเทศบาลในสิทธิ์</td></tr><tr><td class="mono">p_format</td><td><span class="mono">json</span> (ค่าเริ่มต้น: dataset, municipalities, generated_at, count, rows) หรือ <span class="mono">geojson</span> (FeatureCollection สำหรับชุดที่เป็นแผนที่)</td></tr><tr><td class="mono">p_key</td><td>กุญแจ API ขึ้นต้นด้วย ubw_ · เฉพาะ api_v1</td></tr></tbody></table>
+    <h3>ชุดข้อมูล</h3>
+    <table><thead><tr><th>รหัส</th><th>ชื่อ</th><th>ระดับ</th><th>แผนที่</th><th>ฟิลด์</th></tr></thead><tbody>${DS.filter(x => !x.web).map(x => `<tr><td class="mono">${x.id}</td><td>${esc(x.l)}</td><td>${lv(x)}</td><td>${x.geo ? 'มี' : '—'}</td><td style="font-size:13px">${esc(x.d)}</td></tr>`).join('')}</tbody></table>
+    <p class="muted">ผลงานและการปล่อยก๊าซรายเดือน และค่าการปล่อยที่ใช้คำนวณ ดาวน์โหลดเป็น CSV จากหน้าเว็บ (คำนวณแบบเดียวกับหน้าผลงาน)</p>
+    <h3>ข้อกำหนด</h3>
+    <ul><li>พิกัด WGS84 (EPSG:4326) · GeoJSON เรียง [ลองจิจูด, ละติจูด] · เวลาเป็น UTC รูปแบบ ISO 8601 · วันวิ่ง 1 = จันทร์ … 7 = อาทิตย์</li>
+      <li>ไม่นับจุดและถังที่ยกเลิกแล้ว ตัวเลขจึงตรงกับหน้าภาพรวม</li>
+      <li>กุญแจแต่ละดอกมีโควตาต่อวัน (ค่าเริ่มต้น 2,000 ครั้ง) · ระบบบันทึกการเรียกทุกครั้ง · ผู้ออกกุญแจปิดการเชื่อมต่อได้ทันที</li>
+      <li>ข้อผิดพลาดตอบกลับเป็น HTTP 4xx พร้อมข้อความภาษาไทยในช่อง <span class="mono">message</span> เช่น กุญแจไม่ถูกต้อง ถูกปิด หมดอายุ เกินโควตา หรือไม่มีสิทธิ์ในเทศบาลที่ขอ</li>
+      <li>เก็บกุญแจเป็นความลับ ใช้จากเครื่องแม่ข่ายของระบบปลายทาง ห้ามฝังในหน้าเว็บหรือแอปที่คนทั่วไปเปิดได้</li></ul>
+    <p>การนำข้อมูลไปใช้ต้องเป็นไปตาม<a href="#terms">นโยบายข้อมูลและสิทธิ์</a></p></div>`;
+}
+function pageTerms(view) {
+  view.innerHTML = `<div class="card about"><h2 style="margin-top:0">นโยบายข้อมูลและสิทธิ์</h2>
+    <h3>1. สิทธิ์ในระบบและข้อมูล</h3>
+    <p>ระบบ UBWast พัฒนาภายใต้โครงการวิจัยที่ได้รับทุนจากกองทุนส่งเสริม ววน. และหน่วยบริหารและจัดการทุนด้านการพัฒนาระดับพื้นที่ (บพท.) ระบบและข้อมูลที่บันทึกในระบบเป็นสิทธิ์ของแหล่งทุนและมหาวิทยาลัยราชภัฏอุบลราชธานี</p>
+    <h3>2. การเข้าร่วมใช้งานของเทศบาล</h3>
+    <p>เทศบาลที่เข้าร่วมใช้งานระบบถือว่ายินยอมให้แหล่งทุนและมหาวิทยาลัยเข้าถึงและนำข้อมูลที่บันทึกในระบบไปใช้เพื่อการติดตามผล การประเมินผล และการวิจัย รวมถึงการเชื่อมต่อผ่าน API ของแหล่งทุน โดยไม่ต้องขอความยินยอมเป็นรายครั้ง</p>
+    <p>เทศบาลเป็นผู้ดูแลความถูกต้องของข้อมูลของตน และเป็นผู้เลือกเองว่าจะแสดงข้อมูลบนหน้าแรก แสดงเส้นทางรถ หรืออนุญาตให้ดาวน์โหลดเป็นข้อมูลเปิดหรือไม่</p>
+    <h3>3. ระดับการเข้าถึงข้อมูล</h3>
+    <ul><li><b>ข้อมูลเปิด:</b> ทุกคนดาวน์โหลดได้ เฉพาะเทศบาลที่อนุญาต และเฉพาะข้อมูลที่หน้าแรกแสดง</li>
+      <li><b>เทศบาล:</b> admin ของเทศบาลดาวน์โหลดและเชื่อมต่อ API ได้เฉพาะข้อมูลของเทศบาลตน</li>
+      <li><b>แหล่งทุน:</b> เข้าถึงผ่านกุญแจ API ที่เจ้าของโครงการออกให้ ตามเทศบาลที่เจ้าของโครงการกำหนด</li></ul>
+    <h3>4. ข้อมูลส่วนบุคคล</h3>
+    <p>การส่งออกทุกระดับไม่มีเบอร์โทรศัพท์ของผู้แจ้ง ชื่อผู้ใช้ ชื่อคนขับหรือผู้บันทึก รหัสผ่าน และลิงก์รูปถ่าย · เบอร์โทรศัพท์ของผู้แจ้งใช้เพื่อติดตามเรื่องที่แจ้งเท่านั้น ตามพระราชบัญญัติคุ้มครองข้อมูลส่วนบุคคล พ.ศ. 2562</p>
+    <h3>5. เงื่อนไขการนำข้อมูลไปใช้</h3>
+    <ul><li>ระบุแหล่งที่มาทุกครั้ง: "ข้อมูลจากระบบ UBWast มหาวิทยาลัยราชภัฏอุบลราชธานี" พร้อมวันที่ดึงข้อมูล</li>
+      <li>ข้อมูลบันทึกโดยเจ้าหน้าที่เทศบาลและอาจคลาดเคลื่อน · ค่าการปล่อยก๊าซเรือนกระจกเป็นค่าประมาณการตามวิธีที่ระบุในหน้าผลงาน</li>
+      <li>ห้ามนำข้อมูลไปใช้ระบุตัวบุคคลหรือใช้ในทางที่ก่อความเสียหายแก่เทศบาลหรือประชาชน</li></ul>
+    <h3>6. กุญแจ API</h3>
+    <p>กุญแจ API เป็นความลับของผู้ได้รับ ผู้ได้รับต้องเก็บรักษาและใช้ตามวัตถุประสงค์ที่ขอ · ผู้ออกกุญแจปิดการเชื่อมต่อได้ทุกเมื่อ · ระบบบันทึกการเรียกข้อมูลทุกครั้ง</p>
+    <p class="muted">ติดต่อเจ้าของโครงการได้ที่หน้า <a href="#about">เกี่ยวกับระบบ</a> · ปรับปรุงล่าสุด ธันวาคม 2569</p></div>`;
+}
 function pageAbout(view) {
   const row = (k, v) => `<tr><th style="width:34%">${k}</th><td>${v}</td></tr>`;
   view.innerHTML = `<div class="card" style="max-width:860px;margin:0 auto">
@@ -4153,7 +4424,7 @@ function pageAbout(view) {
     <div class="row" style="margin-top:12px"><a class="btn secondary" style="text-decoration:none" href="${S.me ? '#help' : '#'}" onclick="${S.me ? '' : 'location.hash=\'\';render();return false;'}">${S.me ? 'กลับไปหน้าช่วยเหลือ' : 'กลับหน้าแรก'}</a></div>
   </div>`;
 }
-function renderCredit() { const f = $('#credit'); if (f) f.innerHTML = `${esc(CREDIT.short)}${S.me ? ' · <a href="#guide">คู่มือการใช้งาน</a>' : ''} · <a href="#about">เกี่ยวกับระบบ</a>`; }
+function renderCredit() { const f = $('#credit'); if (f) f.innerHTML = `${esc(CREDIT.short)}${S.me ? ' · <a href="#guide">คู่มือการใช้งาน</a>' : ''} · <a href="#about">เกี่ยวกับระบบ</a> · <a href="#opendata">ข้อมูลเปิด</a> · <a href="#api">API</a> · <a href="#terms">นโยบายข้อมูลและสิทธิ์</a>`; }
 // เอกสารพิมพ์ทุกฉบับ: เครดิตท้ายทุกหน้ากระดาษ (ตำแหน่ง fixed ตอนพิมพ์ + ตารางห่อ tfoot เว้นที่ด้านล่างทุกหน้าไม่ให้ทับเนื้อหา)
 const PRINT_CREDIT_CSS = '.pgwrap{width:100%;border-collapse:collapse;border:0;margin:0}.pgwrap>thead>tr>td,.pgwrap>tbody>tr>td,.pgwrap>tfoot>tr>td{border:0;padding:0}.pgcredit{margin-top:14px;text-align:center;font-size:9pt;color:#555;border-top:1px solid #ccc;padding-top:3px}@media print{.pgcredit{position:fixed;bottom:0;left:0;right:0;margin:0;background:#fff}}';
 function withCredit(doc) {
