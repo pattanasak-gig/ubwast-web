@@ -138,6 +138,16 @@ const CONFIG = {
   .mapbtn.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
   .maphint { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 1000; background: rgba(31,36,48,.88); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 16px; pointer-events: none; text-align: center; }
   @media print { .mapwide { width: 100% !important; margin-left: 0 !important; } .mapbtn { display: none; } }
+  /* DEC-164 ตัวสร้างเส้นทางบนแผนที่ */
+  .rb { width: calc(var(--vw, 100vw) - 2 * var(--mapgut)); margin-left: calc(50% - var(--vw, 100vw) / 2 + var(--mapgut)); display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; align-items: start; }
+  .rb-map { position: sticky; top: 118px; } .rb #map { height: calc(100vh - 132px); min-height: 360px; }
+  @media (max-width: 899px) { .rb { grid-template-columns: minmax(0, 1fr); } .rb-map { position: static; } .rb #map { height: 62vh; } }
+  .rb-status { display: none; position: absolute; left: 10px; bottom: 26px; z-index: 5; max-width: calc(100% - 20px); background: rgba(31,36,48,.9); color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 15px; } .rb-status.on { display: block; } .rb-status.err { background: #b91c1c; } .rb-status.warn { background: #92400e; }
+  .mapfull ~ .rb-status { position: fixed; z-index: 81; }
+  .rb-road { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
+  .rb-link { margin: 6px 0 0 14px; padding-left: 10px; border-left: 4px dotted #ea580c; color: #9a3412; font-size: 14px; }
+  .rbh span { display: block; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 4px solid #ea580c; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbh.set span { border-color: #111827; background: #fde68a; }
+  .rbu span { display: block; width: 34px; height: 34px; border-radius: 50%; background: #fff; border: 3px solid #1d4ed8; color: #1d4ed8; font: 700 20px/26px sans-serif; text-align: center; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbu.cut span { width: 30px; height: 30px; font-size: 15px; line-height: 23px; border-color: #6b7280; color: #374151; cursor: pointer; }
   #map { height: calc(100vh - 150px); min-height: 360px; border-radius: 12px; position: relative; z-index: 0; isolation: isolate; }  /* กันชั้นของ Leaflet ทับแถบเมนู/ส่วนหัว */
   .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background:#1f2430; color:#fff; padding: 10px 16px; border-radius: 10px; z-index: 100; max-width: 90vw; }
   .toast.err { background:#fff; color:#1f2430; border:2px solid var(--danger); border-left-width:8px; text-align:left; width:min(92vw,560px); max-width:92vw; box-sizing:border-box; box-shadow:0 8px 28px rgba(0,0,0,.28); padding:12px 52px 12px 14px; }
@@ -854,7 +864,7 @@ function clipKeysFor(h) {   // DEC-155 หน้าไหนแสดงคล�
   if (h.startsWith('#place-edit')) return ['O02', 'O04'];
   if (h.startsWith('#place') || h.startsWith('#map') || h.startsWith('#queue')) return ['O02', 'O03', 'O04'];
   if (h.startsWith('#routes')) return adm ? ['A06', 'O05'] : ['O05'];
-  if (h.startsWith('#route-edit')) return ['A05', 'A06'];
+  if (h.startsWith('#route-edit') || h.startsWith('#route-build')) return ['A05', 'A06'];
   if (h.startsWith('#trips')) return r === 'driver' ? ['O06', 'O07'] : ['O07', 'O09', 'O06'];
   if (h.startsWith('#today')) return ['O08'];
   if (h.startsWith('#complaints')) return ['A11'];
@@ -917,6 +927,7 @@ async function renderInner() {
     if (h.startsWith('#place-edit/')) return pagePlaceEdit(view, h.split('/')[1]);
     if (h.startsWith('#place/')) { const pid = h.split('/')[1]; await pagePlace(view, pid); if (S._justAdded === pid && canRecord()) { S._justAdded = null; view.insertAdjacentHTML('afterbegin', `<div class="banner info row" style="justify-content:space-between;gap:8px"><span>บันทึกจุดแล้ว · เดินไปจุดถัดไปแล้วกดเพิ่มได้เลย (ถนนและถังจำไว้ให้)</span><a class="btn small" style="text-decoration:none" href="#place-edit/new">＋ เพิ่มจุดถัดไป</a></div>`); } return; }
     if (h.startsWith('#dashboard')) return await (isAdmin() ? pageDashboard(view) : (view.innerHTML = '<div class="card"><b>แดชบอร์ดเปิดให้ admin ของเทศบาลและเจ้าของโครงการเท่านั้น</b><div class="muted">บัญชีของท่านใช้เมนูที่แสดงด้านบนได้ตามปกติ · ข้อมูลภาพรวมแบบสาธารณะดูได้ที่หน้าแรกเมื่อออกจากระบบ</div><a href="#map">ไปหน้าแผนที่</a></div>'));
+    if (h.startsWith('#route-build/')) return pageRouteBuild(view, h.split('/')[1]);   // DEC-164
     if (h.startsWith('#route-edit/')) return pageRouteEdit(view, h.split('/')[1]);   // DEC-111
     if (h.startsWith('#routes')) return await pageRoutes(view);
     if (h.startsWith('#admin')) return await (isAdmin() ? pageAdmin(view) : pageMap(view));
@@ -1004,7 +1015,7 @@ function mapChrome(map, el) {
   el.addEventListener('mouseleave', () => { armed = false; wheel(); });
   el.addEventListener('wheel', () => { if (map.scrollWheelZoom.enabled()) return; let h = el.querySelector('.maphint'); if (!h) { h = document.createElement('div'); h.className = 'maphint'; h.textContent = 'คลิกที่แผนที่ก่อน จึงซูมด้วยล้อเมาส์ได้'; el.appendChild(h); } clearTimeout(hintT); hintT = setTimeout(() => h.remove(), 1600); }, { passive: true });
 }
-const mkMap = id => { const el = document.getElementById(id), chrome = el && !el.closest('.modal') && !window.SHOT_MODE; document.body.classList.remove('mapfull-on'); if (chrome) { setVw(); el.classList.add('mapwide'); }
+const mkMap = id => { const el = document.getElementById(id), chrome = el && !el.closest('.modal') && !window.SHOT_MODE; document.body.classList.remove('mapfull-on'); if (chrome) { setVw(); if (!el.dataset.nowide) el.classList.add('mapwide'); }
   const map = L.map(id, { zoomAnimation: !window.REDUCED_MOTION_FLAG, fadeAnimation: !window.REDUCED_MOTION_FLAG, markerZoomAnimation: !window.REDUCED_MOTION_FLAG });   // A4
   if (chrome) mapChrome(map, el); return map; };
 // DEC-163 ปุ่ม "เส้นทางรถ" บนแผนที่ภาพรวม: ประชาชน = เฉพาะเทศบาลที่เปิดเผยเส้นทาง · เจ้าหน้าที่ = เส้นทางที่ใช้งานของเทศบาลที่กำลังดู
@@ -3295,7 +3306,7 @@ const geoDist = (a, b) => Math.hypot(a.lat - b.lat, (a.lng - b.lng) * Math.cos(a
 //   1) ซอยเส้นเป็นช่วงละ ≤ 10 ม. 2) หาครั้งแรกและครั้งถัดไปที่เส้นผ่านใกล้จุดที่แตะ (≤ 25 ม.) 3) ถอยออกไปทั้งสองฝั่งตราบที่สองฝั่งยังซ้อนกัน (≤ 25 ม.)
 //   คืนพิกัดใหม่ (ซอยเฉพาะจุดรอยต่อ ไม่ทำให้เส้นที่เก็บใหญ่ขึ้น) · ตำแหน่งที่ตัด (ม. จากต้นเส้น) · ความยาวที่ตัด · ความยาวเดิม · พิกัดช่วงที่ตัด (ไว้แสดง)
 const mDist = (a, b) => 111320 * Math.hypot(a[1] - b[1], (a[0] - b[0]) * Math.cos(a[1] * Math.PI / 180));
-function cutSpur(coords, p) {
+function cutSpur(coords, p, exact) {   // exact (DEC-164) = กลับรถตรงจุด p พอดี ไม่ขยายไปตัดทั้งช่วงที่ซ้อน
   if (!coords || coords.length < 3) return null;
   const D = []; for (let k = 0; k < coords.length - 1; k++) { const a = coords[k], b = coords[k + 1], m = Math.max(1, Math.ceil(mDist(a, b) / 10)); for (let t = 0; t < m; t++) D.push({ c: [a[0] + (b[0] - a[0]) * t / m, a[1] + (b[1] - a[1]) * t / m], s: k, o: t === 0 }); }
   D.push({ c: coords[coords.length - 1], s: coords.length - 1, o: true });
@@ -3303,7 +3314,7 @@ function cutSpur(coords, p) {
   D.forEach((d, k) => { const dd = mDist(d.c, q); if (dd <= 25) { if (cur && k === cur.e + 1) { cur.e = k; if (dd < cur.bd) { cur.b = k; cur.bd = dd; } } else { cur = { st: k, e: k, b: k, bd: dd }; runs.push(cur); } } });
   if (runs.length < 2) return null;
   let i = runs[0].b, j = runs[1].b;
-  while (i > 0) { let best = -1, bd = Infinity; for (let k = j; k <= Math.min(D.length - 1, j + 60); k++) { const dd = mDist(D[i - 1].c, D[k].c); if (dd < bd) { bd = dd; best = k; } } if (bd > 25 || best >= D.length - 1) break; i--; j = Math.max(j, best); }
+  while (!exact && i > 0) { let best = -1, bd = Infinity; for (let k = j; k <= Math.min(D.length - 1, j + 60); k++) { const dd = mDist(D[i - 1].c, D[k].c); if (dd < bd) { bd = dd; best = k; } } if (bd > 25 || best >= D.length - 1) break; i--; j = Math.max(j, best); }
   if (j - i < 2) return null;
   let len = 0, at = 0, total = 0; for (let k = 0; k < D.length - 1; k++) { const l = mDist(D[k].c, D[k + 1].c); total += l; if (k < i) at += l; else if (k < j) len += l; }
   if (len < 30) return null;
@@ -3366,7 +3377,7 @@ async function roadsByIds(mid, ids) { if (!ids || !ids.length) return []; const 
 // DEC-138/144 ตัดช่วงที่วิ่งเลยแล้วย้อนจากเส้นที่ได้ (ใช้ทั้งตอนบันทึกและตอนเทียบวิธีกลับ) · คืนจำนวนจุดตัดที่ใช้ได้
 function applyCuts(out, back, cuts) { let ok = 0;
   for (const [seg, lgName] of [[out, 'out'], [back, 'back']]) { if (!seg) continue; seg.rr.legs = seg.rr.legs.map(x => ({ distance: x.distance || 0, duration: x.duration || 0 }));
-    for (const c of (cuts || []).filter(x => x && x.leg === lgName && Array.isArray(x.p))) { const r = cutSpur(seg.rr.geometry.coordinates, c.p); if (!r) continue; ok++; legCut(seg.rr, r); seg.rr.geometry = { type: 'LineString', coordinates: r.coords }; }
+    for (const c of (cuts || []).filter(x => x && x.leg === lgName && Array.isArray(x.p))) { const r = cutSpur(seg.rr.geometry.coordinates, c.p, c.exact); if (!r) continue; ok++; legCut(seg.rr, r); seg.rr.geometry = { type: 'LineString', coordinates: r.coords }; }
     seg.rr.distance = seg.rr.legs.reduce((a, x) => a + x.distance, 0); seg.rr.duration = seg.rr.legs.reduce((a, x) => a + x.duration, 0); }
   return ok; }
 // เส้นบนถนนของ 1 รอบ (DEC-108/110/111) · ขอ OSRM 2 ครั้ง (ขาไป · ขากลับ) แล้วรวมเป็น 4 ช่วง · คืน patch สำหรับบันทึก
@@ -3513,7 +3524,7 @@ async function routeCards(mid) {
       <div class="muted">รถ ${esc(r.truck_code)} · ${esc(daysLabel(r.run_days))} · ${fmt(r.roads)} ถนน</div><div class="muted">${flow}</div>
       <div style="margin-top:4px">${r.path_distance_m ? `<b>${fmtKm(r.path_distance_m)} กม./รอบ</b> · ขาไป ${legKm(r, 'leg_start_m', 'leg_collect_m')} · ขากลับ ${legKm(r, 'leg_dump_m', 'leg_end_m')}${mode ? ` · กลับแบบ${esc(mode.replace('อัตโนมัติ', 'อัตโนมัติ'))}` : ''}` : '<span class="muted">ยังไม่มีระยะทาง</span>'}</div>
       ${miss.length ? `<div style="margin-top:4px">${miss.map(x => `<span class="pill" style="background:#fff7ed;color:#9a3412">${x}</span>`).join(' ')}</div>` : ''}
-      <div class="row" style="margin-top:8px"><a class="btn small" style="text-decoration:none" href="#route-edit/${r.route_id}">แก้เส้นทาง</a><a class="btn small secondary" style="text-decoration:none" href="#routes/${r.route_id}">ดูบนแผนที่</a>${r.status === 'active' && 'next_route_id' in r && !(r.return_mode === 'continue' && r.next_route_id) ? `<button class="small secondary" type="button" onclick="addNextRound('${r.route_id}')">＋ เพิ่มรอบถัดไป</button>` : ''}<button class="small danger" type="button" onclick="delAsk('route','${r.route_id}',this.dataset.label)" data-label="${esc(r.route_name)}">ลบ</button></div></div>`; };
+      <div class="row" style="margin-top:8px"><a class="btn small" style="text-decoration:none" href="#route-build/${r.route_id}">สร้าง/แก้เส้นทางบนแผนที่</a><a class="btn small secondary" style="text-decoration:none" href="#route-edit/${r.route_id}">แก้เส้นทาง (โหมดเดิม)</a><a class="btn small secondary" style="text-decoration:none" href="#routes/${r.route_id}">ดูบนแผนที่</a>${r.status === 'active' && 'next_route_id' in r && !(r.return_mode === 'continue' && r.next_route_id) ? `<button class="small secondary" type="button" onclick="addNextRound('${r.route_id}')">＋ เพิ่มรอบถัดไป</button>` : ''}<button class="small danger" type="button" onclick="delAsk('route','${r.route_id}',this.dataset.label)" data-label="${esc(r.route_name)}">ลบ</button></div></div>`; };
   // DEC-143 จัดกลุ่มรอบที่ผูกกัน (ทิ้งแล้วเก็บต่อ) เป็น 1 เที่ยว · ที่เหลือแสดงตามเดิม
   const seen = new Set(), blocks = [];
   for (const r of rows) { if (seen.has(r.route_id)) continue; const ch = 'next_route_id' in r ? routeChain(r.route_id, rows) : [r];
@@ -3558,6 +3569,7 @@ async function pageRouteEdit(view, id) {
   const later = isNew ? '<div class="muted">บันทึกขั้นที่ 1 ก่อน (ปุ่มด้านล่าง) จึงเลือกถนนและจัดลำดับจุดได้</div>' : '';
   const roadNames = rr.map(x => (roads.find(r => r.id === x.road_id) || {}).name || '?');
   view.innerHTML = `${scopeSelector()}<div class="row" style="justify-content:space-between;margin-bottom:8px"><h3 style="margin:0">${isNew ? 'เพิ่มเส้นทาง' : 'แก้เส้นทาง: ' + esc(rt.name)} ${helpBtn('admin-routes')}</h3><a class="btn secondary small" style="text-decoration:none" href="#admin/fleet">กลับไปรายการ</a></div>
+    ${isNew ? '' : `<div class="banner info row" style="justify-content:space-between;margin-bottom:10px"><span>มีแบบใหม่: เลือกถนน จุดเก็บ และปรับเส้นบนแผนที่ในหน้าเดียว</span><a class="btn small" style="text-decoration:none" href="#route-build/${id}">เปิดแบบใหม่</a></div>`}
     ${step(1, 'ข้อมูลรอบ', `<div class="grid2" style="gap:10px"><div><label>ชื่อเส้นทาง *${fh('route.name')}</label><input id="re_name" maxlength="200" value="${esc(rt.name || '')}" placeholder="เช่น เขต 5 รอบเช้า"></div>
       <div><label>รถ *${fh('route.truck_id')}</label><select id="re_truck"><option value="">— เลือกรถ —</option>${trucks.filter(t => t.status === 'active' || t.id === rt.truck_id).map(t => `<option value="${t.id}" ${t.id === rt.truck_id ? 'selected' : ''}>${esc(t.code)}${t.plate_no ? ' · ' + esc(t.plate_no) : ''}</option>`).join('')}</select></div>
       <div><label>รอบที่ (ในวันนั้นของรถคันนี้)${fh('route.round_no')}</label><select id="re_round"><option value="">— ไม่ระบุ —</option>${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(i => `<option value="${i}" ${rt.round_no === i ? 'selected' : ''}>รอบ ${i}</option>`).join('')}</select></div>
@@ -3587,6 +3599,205 @@ async function pageRouteEdit(view, id) {
   for (const v of rt.via || []) L.marker(v, { interactive: false, icon: L.divIcon({ className: 'viapin', html: '<span>•</span>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(g);
   for (const v of rt.via_back || []) L.marker(v, { interactive: false, icon: L.divIcon({ className: 'viapin back', html: '<span>•</span>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).addTo(g);
   if (g.getLayers().length) map.fitBounds(g.getBounds().pad(0.1)); else fitMuni(map, null, mid);
+}
+// =====================================================================
+// DEC-164 ตัวสร้างเส้นทางบนแผนที่ (#route-build/<id>) · ใช้ตารางและฟังก์ชันคำนวณชุดเดียวกับโหมดเดิม (#route-edit)
+//   ขาไป = ถนนตามลำดับ (แต่ละถนน = 1 ช่วงจุดเก็บ) · ทางเชื่อมระหว่างถนนระบบเลือกให้ ปรับด้วยการลากจุดขาว (เก็บเป็น via / via_back)
+//   จุดกลับรถ ↩ = ตรงที่เส้นวิ่งเลยแล้วย้อน ลากเพื่อย้าย (ตัดช่วงย้อน = path_cuts · ลากไปที่อื่น = จุดปรับ)
+// =====================================================================
+function rbGreedy(from, pts) { const rest = pts.slice(), out = []; let cur = from || rest.slice().sort((a, b) => a.lng - b.lng)[0]; while (rest.length) { let bi = 0, bd = Infinity; rest.forEach((p, i) => { const d = geoDist(cur, p); if (d < bd) { bd = d; bi = i; } }); cur = rest.splice(bi, 1)[0]; out.push(cur); } return out; }
+const rbStops = () => S._rb.blocks.flatMap(b => b.stops);
+const rbRoadName = id => (S._rb.roads.find(r => r.id === id) || {}).name || 'ถนนที่ไม่ทราบชื่อ';
+const rbOnRoad = rid => S._rb.places.filter(p => p.road_id === rid && p.lat != null);
+const rbSiteOpts = (cur, empty) => `<option value="">${empty}</option>${S._rb.sites.filter(x => x.status === 'active' || x.id === cur).map(x => `<option value="${x.id}" ${x.id === cur ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}`;
+async function pageRouteBuild(view, id) {
+  if (!isAdmin()) return pageMap(view);
+  const [rt] = await api.list('route', { eq: { id } });
+  if (!rt) return view.innerHTML = '<div class="card">ไม่พบเส้นทาง <a href="#admin/fleet">กลับไปรายการ</a></div>';
+  const mid = rt.municipality_id;
+  const [roads, sites, placesAll, rr, st, others, trucks] = await Promise.all([api.list('road', { eq: { municipality_id: mid, status: 'active' }, order: ['name'] }), siteList(mid), api.list('v_place', { eq: { status: 'active', municipality_id: mid } }), api.list('route_road', { eq: { route_id: id }, order: ['seq'] }), api.list('v_route_stop', { eq: { route_id: id }, order: ['seq'] }), api.list('route', { eq: { municipality_id: mid, status: 'active' } }), api.list('truck', { eq: { municipality_id: mid } })]);
+  const places = placesAll.map(p => ({ ...p, lat: p.lat == null ? null : +p.lat, lng: p.lng == null ? null : +p.lng })), pm = new Map(places.map(p => [p.id, p]));
+  const blocks = []; for (const s of st) { const p = pm.get(s.place_id); if (!p) continue; const last = blocks[blocks.length - 1]; if (last && last.road === p.road_id) last.stops.push(p.id); else blocks.push({ road: p.road_id, stops: [p.id] }); }
+  for (const x of rr) if (!blocks.some(b => b.road === x.road_id)) blocks.push({ road: x.road_id, stops: [] });
+  const pts = a => (a || []).map(v => [+v[0], +v[1]]);
+  S._rb = { id, rt, mid, roads, sites, places, pm, blocks, others: others.filter(o => o.id !== id), truck: trucks.find(t => t.id === rt.truck_id),
+    via: pts(rt.via), viaBack: pts(rt.via_back), cuts: (rt.path_cuts || []).map(c => ({ ...c, p: pts([c.p])[0] })), start: rt.start_site_id || '', dump: rt.dump_site_id || '', end: rt.end_site_id || '',
+    mode: rt.return_mode || 'auto', retRoads: [...(rt.return_roads || [])], hasVia: 'via' in rt, hasBack: 'via_back' in rt, hasReturn: 'return_mode' in rt, hasCuts: 'path_cuts' in rt, dirty: false, cache: {}, calc: null, tok: 0, fitted: false };
+  S._hasReturn = 'return_mode' in rt;
+  view.innerHTML = `<div class="rb"><div class="rb-map"><div id="map" data-nowide="1"></div><div id="rbStatus" class="rb-status" role="status" aria-live="polite"></div></div><div class="rb-panel" id="rbPanel"></div></div>`;
+  const map = mkMap('map'); addBaseLayer(map); const e = S._rb; e.map = map;
+  e.lOther = L.featureGroup().addTo(map); e.lLine = L.featureGroup().addTo(map); e.lPlace = L.featureGroup().addTo(map); e.lAdj = L.featureGroup().addTo(map);
+  if (e.others.length) mapBtn(map, 'เส้นทางอื่น', b => { e.showOther = !e.showOther; b.classList.toggle('on', e.showOther); rbDrawOther(); });
+  rbPanel(); rbDrawPlaces(); rbCalc(0);
+}
+function rbPanel() {
+  const e = S._rb, box = $('#rbPanel'); if (!box) return; const stops = rbStops(), last = e.pm.get(stops[stops.length - 1]);
+  const liters = stops.reduce((a, id) => a + (+(e.pm.get(id) || {}).total_liters || 0), 0), cont = e.mode === 'continue';
+  const used = new Set(e.blocks.map(b => b.road));
+  const roadOpts = cur => e.roads.map(r => { const n = rbOnRoad(r.id).length; return `<option value="${r.id}" ${cur && cur.has(r.id) ? 'disabled' : ''}>${esc(r.name)} (${fmt(n)} จุด)</option>`; }).join('');
+  const blk = (b, i) => { const all = rbOnRoad(b.road).length, prev = e.blocks[i - 1];
+    return `${i > 0 && prev.road !== b.road ? '<div class="rb-link">ทางเชื่อมไปถนนถัดไป · ระบบเลือกให้ (เส้นจุดสีส้ม)</div>' : ''}<div class="rb-road"><div><b>${i + 1}. ${esc(rbRoadName(b.road))}</b><div class="muted">${b.stops.length ? `เก็บ ${fmt(b.stops.length)} จาก ${fmt(all)} จุด` : all ? 'ยังไม่เลือกจุดเก็บ (วิ่งผ่าน)' : 'ไม่มีจุดวางถัง (วิ่งผ่าน)'}</div></div>
+      <div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small secondary" type="button" onclick="rbBlock(${i},'up')" aria-label="เลื่อนถนนขึ้น" ${i ? '' : 'disabled'}>↑</button><button class="small secondary" type="button" onclick="rbBlock(${i},'down')" aria-label="เลื่อนถนนลง" ${i < e.blocks.length - 1 ? '' : 'disabled'}>↓</button><button class="small secondary" type="button" onclick="rbBlock(${i},'rev')" title="สลับทิศที่รถวิ่งเก็บบนถนนนี้" ${b.stops.length > 1 ? '' : 'disabled'}>กลับทิศ</button><button class="small danger" type="button" onclick="rbBlock(${i},'del')" aria-label="เอาถนนนี้ออก">✕</button></div></div>`; };
+  const modes = [['auto', 'ระบบเลือกทางให้ (สั้นที่สุด)'], ['roads', 'เลือกถนนเอง'], ['same', 'กลับทางเดิม']];
+  box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(e.rt.name)}</h3><span id="rbDirty" class="pill" style="background:#fef3c7;color:#92400e;${e.dirty ? '' : 'display:none'}">ยังไม่บันทึก</span></div>
+      <div class="muted">${e.truck ? 'รถ ' + esc(e.truck.code) : 'ยังไม่ผูกรถ'}${e.rt.round_no ? ' · รอบที่ ' + e.rt.round_no : ''} · ${esc(daysLabel(e.rt.run_days))}</div>
+      <div class="row" style="margin-top:8px"><a class="btn small secondary" style="text-decoration:none" href="#route-edit/${e.id}" onclick="return rbLeave()">ข้อมูลรอบ / โหมดเดิม</a><a class="btn small secondary" style="text-decoration:none" href="#admin/fleet" onclick="return rbLeave()">กลับไปรายการ</a></div></div>
+    <div class="card step"><h4 style="margin-top:0"><span class="stepn">1</span> ขาไป (เก็บขยะ)</h4>
+      <label for="rb_start">เริ่มที่</label><select id="rb_start" onchange="rbSite('start',this.value)">${rbSiteOpts(e.start, '— ยังไม่ระบุ —')}</select>
+      <label style="margin-top:10px">ถนนที่เก็บ ตามลำดับที่รถวิ่ง</label>${e.blocks.map(blk).join('') || '<div class="muted">ยังไม่มีถนน · เลือกถนนด้านล่าง หรือแตะจุดสีเทาบนแผนที่</div>'}
+      <div class="row" style="margin-top:8px"><select id="rb_road" style="flex:1;min-width:160px" aria-label="เลือกถนนที่จะเพิ่ม"><option value="">— เลือกถนน —</option>${roadOpts(null)}</select><button class="small" type="button" onclick="rbAddRoad()">＋ เพิ่มถนน</button></div>
+      <div class="muted" style="margin-top:6px">จุดบนถนนที่เพิ่มจะถูกเลือกทั้งหมด · แตะจุดบนแผนที่เพื่อเอาออกหรือใส่กลับ${used.size ? '' : ''}</div>
+      <div style="margin-top:8px">จุดเก็บสุดท้าย: <b>${last ? esc(last.place_code) + ' ' + esc(last.name || '') : '-'}</b> <span class="muted">(หมุดสีแดง · เปลี่ยนได้โดยแตะจุดแล้วเลือก "ตั้งเป็นจุดสุดท้าย")</span></div></div>
+    <div class="card step"><h4 style="margin-top:0"><span class="stepn">2</span> ขากลับ</h4>
+      <div class="grid2" style="gap:10px"><div><label for="rb_dump">ทิ้งที่</label><select id="rb_dump" onchange="rbSite('dump',this.value)">${rbSiteOpts(e.dump, '— ยังไม่ระบุ —')}</select></div><div><label for="rb_end">หลังทิ้งไปที่</label><select id="rb_end" ${cont ? 'disabled' : ''} onchange="rbSite('end',this.value)">${rbSiteOpts(e.end, '— กลับจุดเริ่ม —')}</select></div></div>
+      ${!e.hasReturn ? '' : cont ? '<div class="banner info" style="margin-top:8px">รอบนี้ตั้งไว้ว่า "ทิ้งแล้วไปเก็บต่อรอบถัดไป" · เปลี่ยนได้ที่ ข้อมูลรอบ / โหมดเดิม</div>' : `<label style="margin-top:10px">ทางกลับ</label>${modes.map(([v, l]) => `<label class="pick-opt"><input type="radio" name="rb_mode" value="${v}" ${e.mode === v ? 'checked' : ''} onchange="rbMode('${v}')"> ${l}</label>`).join('')}
+        ${e.mode === 'roads' ? `<ol style="padding-left:22px;margin:4px 0">${e.retRoads.map((rid, i) => `<li style="margin:4px 0">${esc(rbRoadName(rid))} <button class="small secondary" type="button" onclick="rbRet(${i},-1)" aria-label="เลื่อนขึ้น">↑</button> <button class="small secondary" type="button" onclick="rbRet(${i},1)" aria-label="เลื่อนลง">↓</button> <button class="small danger" type="button" onclick="rbRet(${i},0)" aria-label="เอาออก">✕</button></li>`).join('') || '<li class="muted">ยังไม่ได้เลือกถนน (ระบบจะเลือกทางให้ก่อน)</li>'}</ol>
+          <div class="row"><select id="rb_ret" style="flex:1;min-width:160px" aria-label="เลือกถนนขากลับ"><option value="">— เลือกถนน —</option>${roadOpts(new Set(e.retRoads))}</select><button class="small" type="button" onclick="rbRetAdd()">＋ เพิ่มถนน</button></div>` : ''}`}</div>
+    <div class="card"><h4 style="margin-top:0">ปรับเส้นให้ตรงกับที่รถวิ่งจริง</h4>
+      <ul style="margin:0;padding-left:20px;line-height:1.7"><li><b>เปลี่ยนซอยหรือทางเชื่อม:</b> ลากจุดขาวบนเส้น ไปวางบนถนนหรือซอยที่รถวิ่งจริง หรือแตะบนเส้นเพื่อเพิ่มจุดขาว</li><li><b>ย้ายจุดกลับรถ:</b> ลากเครื่องหมาย ↩ ไปตรงที่รถกลับรถจริง</li><li><b>ยกเลิกการปรับ:</b> แตะจุดขาวหรือเครื่องหมายกรรไกร แล้วเลือกลบ</li></ul>
+      <div class="muted" style="margin-top:6px">จุดปรับขาไป ${fmt(e.via.length)} · ขากลับ ${fmt(e.viaBack.length)} · จุดกลับรถที่ย้าย ${fmt(e.cuts.length)}</div>
+      ${e.via.length + e.viaBack.length + e.cuts.length ? '<button class="small secondary" type="button" style="margin-top:6px" onclick="rbClearAdj()">ล้างการปรับทั้งหมด</button>' : ''}</div>
+    <div class="card" style="position:sticky;bottom:0;z-index:30"><div class="row" style="justify-content:space-between"><div><div class="muted">ระยะทางรวมต่อรอบ</div><div style="font-size:24px;font-weight:700" id="rbKm">-</div></div><div style="text-align:right"><div class="muted">จุดเก็บ ${fmt(stops.length)} จุด</div><div class="muted">${fmt(liters)} ลิตร</div></div></div>
+      <button id="rbSaveBtn" type="button" style="width:100%;margin-top:8px" onclick="rbSave()">บันทึกเส้นทาง</button></div>`;
+  rbKm();
+}
+function rbKm() { const e = S._rb, k = $('#rbKm'); if (!k || !e) return; const c = e.calc; k.innerHTML = c ? `${fmtKm(c.m)} กม. <span class="muted" style="font-size:14px;font-weight:400">ขาไป ${fmtKm(c.outM)} · ขากลับ ${fmtKm(c.backM)}</span>` : '-'; }
+function rbTouch(o = {}) { const e = S._rb; e.dirty = true; if (o.places !== false) rbDrawPlaces(); rbPanel(); rbCalc(); }
+function rbLeave() { const e = S._rb; return !(e && e.dirty) || confirm('ยังไม่ได้บันทึกเส้นทางที่แก้ไว้ ออกจากหน้านี้เลยไหม?'); }
+function rbSite(k, v) { S._rb[k] = v; rbTouch(); }
+function rbMode(v) { S._rb.mode = v; rbTouch({ places: false }); }
+function rbRet(i, d) { const a = S._rb.retRoads; if (!d) a.splice(i, 1); else { const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; } rbTouch({ places: false }); }
+function rbRetAdd() { const v = $('#rb_ret').value, a = S._rb.retRoads; if (!v) return needField('#rb_ret', 'เลือกถนนจากรายการก่อนกด "เพิ่มถนน"'); if (a.length >= 20) return toast('เลือกได้ไม่เกิน 20 ถนน', true); a.push(v); rbTouch({ places: false }); }
+function rbPrevPoint(i) { const e = S._rb; for (let k = i - 1; k >= 0; k--) { const s = e.blocks[k].stops; if (s.length) return e.pm.get(s[s.length - 1]); } return e.sites.find(x => x.id === e.start) || null; }
+async function rbAddRoad(roadId) {
+  const e = S._rb, rid = roadId || $('#rb_road').value; if (!rid) return needField('#rb_road', 'เลือกถนนจากรายการก่อนกด "เพิ่มถนน"');
+  const inS = new Set(rbStops()), free = rbOnRoad(rid).filter(p => !inS.has(p.id));
+  if (free.length) { const from = rbPrevPoint(e.blocks.length); e.blocks.push({ road: rid, stops: rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id) }); toast(`เพิ่ม ${rbRoadName(rid)} แล้ว เลือกจุดเก็บ ${fmt(free.length)} จุด · แตะจุดบนแผนที่เพื่อเอาออก`); return rbTouch(); }
+  if (rbOnRoad(rid).length) return toast('จุดบนถนนนี้อยู่ในเส้นทางครบแล้ว', true);
+  if (!e.hasVia) return toastErr('ถนนนี้ไม่มีจุดวางถัง', 'ยังเพิ่มเป็นถนนผ่านไม่ได้ ให้แตะบนเส้นเพื่อเพิ่มจุดขาวแล้วลากไปวางบนถนนนี้แทน');
+  try {   // ถนนไม่มีจุดวางถัง = ถนนผ่าน: หาตำแหน่งบนถนนแล้ววางจุดปรับให้เส้นผ่าน
+    toast('กำลังหาตำแหน่งของถนนบนแผนที่…'); const chain = rbChain(); if (chain.length < 2) throw new Error('เพิ่มถนนที่มีจุดเก็บก่อน แล้วจึงเพิ่มถนนผ่าน');
+    const p = await roadPoint(e.roads.find(r => r.id === rid), chain, e.mid); if (e.via.length >= 30) throw new Error('จุดปรับของขาไปครบ 30 จุดแล้ว');
+    e.blocks.push({ road: rid, stops: [] }); e.via.push([+p.lat.toFixed(6), +p.lng.toFixed(6)]); toast(`เพิ่ม ${rbRoadName(rid)} เป็นถนนผ่านแล้ว · ลากจุดขาวเพื่อปรับตำแหน่งได้`); rbTouch();
+  } catch (err) { toastErr('เพิ่มถนนผ่านไม่สำเร็จ', err.message); }
+}
+function rbBlock(i, act) { const e = S._rb, b = e.blocks, j = act === 'up' ? i - 1 : i + 1;
+  if (act === 'rev') b[i].stops.reverse(); else if (act === 'del') { if (b[i].stops.length > 3 && !confirm(`เอา ${rbRoadName(b[i].road)} และจุดเก็บ ${b[i].stops.length} จุดออกจากเส้นทาง?`)) return; b.splice(i, 1); } else { if (j < 0 || j >= b.length) return; [b[i], b[j]] = [b[j], b[i]]; }
+  rbTouch(); }
+function rbPlace(pid, act) {
+  const e = S._rb, p = e.pm.get(pid); if (!p) return; e.map.closePopup();
+  const drop = () => { for (const b of e.blocks) { const k = b.stops.indexOf(pid); if (k >= 0) b.stops.splice(k, 1); } e.blocks = e.blocks.filter(b => b.stops.length || e.blocks.filter(x => x.road === b.road).length === 1); };   // ช่วงที่ว่างเพราะย้ายจุด ลบทิ้งถ้าถนนนั้นยังมีช่วงอื่น
+  if (act === 'road') return rbAddRoad(p.road_id);
+  if (act === 'off') drop();
+  if (act === 'on') { let b = e.blocks.find(x => x.road === p.road_id);
+    if (!b) e.blocks.push({ road: p.road_id, stops: [pid] });
+    else { const s = b.stops.map(id => e.pm.get(id)); let best = s.length, cost = Infinity; const prev = rbPrevPoint(e.blocks.indexOf(b));
+      for (let k = 0; k <= s.length; k++) { const a = k ? s[k - 1] : prev, c = s[k]; const v = (a && a.lat != null ? geoDist(a, p) : 0) + (c ? geoDist(p, c) : 0) - (a && a.lat != null && c ? geoDist(a, c) : 0); if (v < cost) { cost = v; best = k; } }
+      b.stops.splice(best, 0, pid); } }
+  if (act === 'last') { drop(); const l = e.blocks[e.blocks.length - 1]; if (l && l.road === p.road_id) l.stops.push(pid); else e.blocks.push({ road: p.road_id, stops: [pid] }); }
+  if (act === 'first') { drop(); const f = e.blocks[0]; if (f && f.road === p.road_id) f.stops.unshift(pid); else e.blocks.unshift({ road: p.road_id, stops: [pid] }); }
+  rbTouch();
+}
+function rbPlacePop(pid) {
+  const e = S._rb, p = e.pm.get(pid), stops = rbStops(), k = stops.indexOf(pid), onRoad = e.blocks.some(b => b.road === p.road_id), btn = (act, t, cls = '') => `<button class="small ${cls}" type="button" style="margin:3px 3px 0 0" onclick="rbPlace('${pid}','${act}')">${t}</button>`;
+  return `<b>${k >= 0 ? k + 1 + '. ' : ''}${esc(p.place_code)}</b> ${esc(p.name || '')}<br><span class="muted">${esc(p.road_name || '')} · ${fmt(p.total_liters)} ลิตร</span><div style="margin-top:6px">${k >= 0 ? btn('off', 'ไม่เก็บจุดนี้', 'danger') + (k < stops.length - 1 ? btn('last', 'ตั้งเป็นจุดสุดท้าย', 'secondary') : '') + (k > 0 ? btn('first', 'ตั้งเป็นจุดแรก', 'secondary') : '') : btn('on', 'เก็บจุดนี้') + (onRoad ? '' : btn('road', `เพิ่มทั้งถนน (${fmt(rbOnRoad(p.road_id).length)} จุด)`, 'secondary'))}</div>`;
+}
+function rbDrawPlaces() {
+  const e = S._rb, g = e.lPlace; g.clearLayers(); const stops = rbStops(), seq = new Map(stops.map((id, i) => [id, i + 1])), roadsIn = new Set(e.blocks.map(b => b.road));
+  for (const p of e.places) { if (p.lat == null) continue; const n = seq.get(p.id), last = n === stops.length;
+    const m = n ? L.circleMarker([p.lat, p.lng], { radius: 12, color: '#fff', weight: 2, fillColor: last ? '#b91c1c' : '#166534', fillOpacity: 1 }).bindTooltip(String(n), { permanent: true, direction: 'center', className: 'seqlbl' })
+      : roadsIn.has(p.road_id) ? L.circleMarker([p.lat, p.lng], { radius: 9, color: '#166534', weight: 3, fillColor: '#fff', fillOpacity: 1 })
+        : L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 1, fillColor: '#9ca3af', fillOpacity: .8 });
+    m.bindPopup(() => rbPlacePop(p.id), POPUP_OPT).addTo(g); }
+  const pin = (sid, lbl, col) => { const x = e.sites.find(y => y.id === sid); if (x && x.lat != null) L.marker([x.lat, x.lng], { icon: L.divIcon({ className: 'sitepin', html: `<span style="background:${col}">${lbl}</span>`, iconSize: [46, 26], iconAnchor: [23, 13] }) }).bindPopup(`<b>${esc(x.name)}</b>`).addTo(g); };
+  pin(e.start, 'เริ่ม', '#1f2937'); pin(e.dump, 'ทิ้ง', '#92400e'); if (e.mode !== 'continue' && e.end && e.end !== e.start && e.end !== e.dump) pin(e.end, 'จบ', '#475569');
+  if (!e.fitted) { e.fitted = true; const withStops = L.featureGroup(g.getLayers().filter(l => l.options && (l.options.radius >= 9 || l.options.icon))); if (withStops.getLayers().length) e.map.fitBounds(withStops.getBounds().pad(0.15)); else fitMuni(e.map, g, e.mid); }
+}
+function rbDrawOther() { const e = S._rb; e.lOther.clearLayers(); if (!e.showOther) return; let n = 0;
+  for (const o of e.others) for (const geo of [o.path_out || o.path, o.path_out ? o.path_back : null]) if (geo && geo.coordinates && geo.coordinates.length) { n++; L.geoJSON(geo, { style: { color: '#7c3aed', weight: 3, opacity: .45 } }).bindPopup(`<b>${esc(o.name)}</b><br>เส้นทางอื่นของเทศบาล`).addTo(e.lOther); }
+  e.lOther.bringToBack(); toast(n ? 'เส้นสีม่วงจาง = เส้นทางอื่นของเทศบาล' : 'เส้นทางอื่นยังไม่มีเส้นบนถนน'); }
+// รายการจุดหลักของขาไป (ไม่รวมจุดปรับ) ใช้หาตำแหน่งถนนผ่าน
+function rbChain() { const e = S._rb, st = e.sites.find(x => x.id === e.start), out = []; if (st && st.lat != null) out.push({ lat: +st.lat, lng: +st.lng }); for (const id of rbStops()) { const p = e.pm.get(id); if (p && p.lat != null) out.push({ lat: p.lat, lng: p.lng }); } return out; }
+const rbRt = () => { const e = S._rb, useRoads = e.mode === 'roads' && e.retRoads.length; return { ...e.rt, start_site_id: e.start || null, dump_site_id: e.dump || null, end_site_id: e.end || null, return_mode: e.mode === 'roads' && !useRoads ? 'auto' : e.mode, return_roads: useRoads ? e.retRoads : null }; };
+const rbStopRows = () => rbStops().map(id => S._rb.pm.get(id)).filter(Boolean).map(p => ({ ...p, place_id: p.id }));
+const rbClone = x => x ? { wp: x.wp, rr: { ...x.rr, legs: x.rr.legs.map(l => ({ ...l })), geometry: { type: 'LineString', coordinates: x.rr.geometry.coordinates } } } : null;
+function rbStatus(t, cls) { const s = $('#rbStatus'); if (s) { s.textContent = t || ''; s.className = 'rb-status' + (t ? ' on' : '') + (cls ? ' ' + cls : ''); } }
+function rbCalc(delay = 700) {
+  const e = S._rb; if (!e) return; const tok = ++e.tok; clearTimeout(e.timer); rbStatus('กำลังคำนวณเส้นทาง…');
+  e.timer = setTimeout(async () => {
+    try {
+      const rt = rbRt(), stops = rbStopRows(), b = await tripBase(rt, stops, rt.return_mode);
+      if (b.outBase.length + b.tail.length < 2) { e.calc = null; e.lLine.clearLayers(); e.lAdj.clearLayers(); rbKm(); return rbStatus('เพิ่มถนนที่เก็บ หรือระบุจุดเริ่มและที่ทิ้ง ระบบจะวาดเส้นทางให้'); }
+      const kOut = JSON.stringify([b.outBase.map(p => [p.lat, p.lng]), e.via]), roadsSel = rt.return_mode === 'roads' ? await roadsByIds(e.mid, rt.return_roads) : [];
+      if (e.cache.kOut !== kOut) { const out = await tripOut(b, e.via); if (tok !== e.tok) return; e.cache.kOut = kOut; e.cache.out = out; e.cache.kBack = null; }
+      const kBack = JSON.stringify([kOut, b.tail.map(p => [p.lat, p.lng]), rt.return_mode, rt.return_roads, e.viaBack]);
+      if (e.cache.kBack !== kBack) { const back = await tripBack(b, e.cache.out, rt.return_mode, roadsSel, e.viaBack, e.mid); if (tok !== e.tok) return; e.cache.kBack = kBack; e.cache.back = back; }
+      if (tok !== e.tok) return;
+      const out = rbClone(e.cache.out), back = rbClone(e.cache.back), ok = applyCuts(out, back, e.cuts);
+      e.calc = { out, back, outM: out ? out.rr.distance : 0, backM: back ? back.rr.distance : 0, m: (out ? out.rr.distance : 0) + (back ? back.rr.distance : 0), cutsOk: ok };
+      rbDrawLines(); rbKm(); rbStatus(ok < e.cuts.length ? `จุดกลับรถที่ย้าย ${e.cuts.length - ok} จุดใช้กับเส้นใหม่ไม่ได้ แตะเครื่องหมายกรรไกรเพื่อลบ` : '', 'warn');
+    } catch (err) { if (tok !== e.tok) return; rbStatus(isNetworkError(err) ? 'บริการคำนวณเส้นทางไม่ตอบ ลองแก้อีกครั้งหรือรอสักครู่ (ข้อมูลที่เลือกยังอยู่)' : 'คำนวณเส้นทางไม่ได้: ' + err.message, 'err'); }
+  }, delay);
+}
+// ตำแหน่งของจุดหลักแต่ละจุดบนเส้น (ดัชนีพิกัด) เดินหน้าอย่างเดียว · ใกล้ ≤ 30 ม. ครั้งแรกถือว่าถึง ไม่งั้นใช้จุดที่ใกล้สุด
+function rbSplit(coords, wp) { const idx = []; let from = 0; for (const p of wp) { const q = [p.lng, p.lat]; let bi = from, bd = Infinity, hit = -1; for (let k = from; k < coords.length; k++) { const d = mDist(coords[k], q); if (d < bd) { bd = d; bi = k; } if (d <= 30) { hit = k; while (k + 1 < coords.length && mDist(coords[k + 1], q) < mDist(coords[k], q)) k++; hit = k; break; } } idx.push(hit >= 0 ? hit : bi); from = idx[idx.length - 1]; } return idx; }
+// จุดที่เส้นย้อนทิศ (กลับรถ): เทียบทิศ 15 ม. ก่อนและหลังแต่ละจุด มุมเกิน 150° · รวมจุดที่ห่างกันไม่เกิน 40 ม.
+function rbUturns(coords) { const out = []; if (!coords || coords.length < 3) return out;
+  const walk = (k, dir) => { let d = 0, j = k; while (j + dir >= 0 && j + dir < coords.length && d < 15) { d += mDist(coords[j], coords[j + dir]); j += dir; } return d >= 8 ? coords[j] : null; };
+  for (let k = 1; k < coords.length - 1; k++) { const a = walk(k, -1), c = walk(k, 1); if (!a || !c) continue; const kx = Math.cos(coords[k][1] * Math.PI / 180), v1 = [(coords[k][0] - a[0]) * kx, coords[k][1] - a[1]], v2 = [(c[0] - coords[k][0]) * kx, c[1] - coords[k][1]], n = Math.hypot(...v1) * Math.hypot(...v2); if (!n) continue;
+    const ang = Math.acos(Math.max(-1, Math.min(1, (v1[0] * v2[0] + v1[1] * v2[1]) / n))) * 180 / Math.PI; if (ang > 150 && !out.some(o => mDist(o, coords[k]) < 40)) out.push(coords[k]); }
+  return out; }
+function rbDrawLines() {
+  const e = S._rb, c = e.calc, g = e.lLine, a = e.lAdj; g.clearLayers(); a.clearLayers(); if (!c) return;
+  const ll = cs => cs.map(x => [x[1], x[0]]), r6 = v => +v.toFixed(6);
+  const addVia = (leg, latlng) => { const arr = leg === 'back' ? e.viaBack : e.via; if (leg === 'back' ? !e.hasBack : !e.hasVia) return toastErr('ยังปรับเส้นไม่ได้', 'ฐานข้อมูลยังไม่รองรับจุดปรับเส้น'); if (arr.length >= 30) return toastErr('จุดปรับของขานี้ครบ 30 จุดแล้ว', 'ลบจุดที่ไม่จำเป็นก่อน (แตะจุดขาว)'); arr.push([r6(latlng.lat), r6(latlng.lng)]); return true; };
+  const handle = (leg, at) => L.marker(at, { draggable: true, zIndexOffset: 500, title: 'ลากไปวางบนถนนหรือซอยที่รถวิ่งจริง', icon: L.divIcon({ className: 'rbh', html: '<span></span>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).on('dragend', ev => { if (addVia(leg, ev.target.getLatLng())) rbTouch({ places: false }); else rbDrawLines(); }).addTo(a);
+  const line = (leg, cs, style) => L.polyline(ll(cs), style).on('click', ev => { L.DomEvent.stop(ev); if (addVia(leg, ev.latlng)) { toast('เพิ่มจุดขาวแล้ว · ลากไปวางบนถนนหรือซอยที่รถวิ่งจริง'); rbTouch({ places: false }); } }).addTo(g);
+  const roadOf = p => p.k === 'stop' ? p.road_id : p.k === 'via' ? null : '#' + p.k, nearWp = [];
+  for (const [leg, seg] of [['out', c.out], ['back', c.back]]) { if (!seg) continue; const cs = seg.rr.geometry.coordinates, idx = rbSplit(cs, seg.wp);
+    seg.wp.forEach((p, i) => { if (p.k !== 'via') { nearWp.push([p.lng, p.lat]); if (cs[idx[i]]) nearWp.push(cs[idx[i]]); } });   // จุดเก็บ/สถานที่ (ทั้งพิกัดจริงและตำแหน่งบนถนน) กลับรถตรงนั้นเป็นเรื่องปกติ ไม่ต้องแสดง ↩
+    let run = null; const flush = () => { if (run && run.cs.length > 1) { line(leg, run.cs, leg === 'back' ? { color: '#1d4ed8', weight: 5, opacity: .85, dashArray: '12 9' } : run.link ? { color: '#ea580c', weight: 6, opacity: .95, dashArray: '1 10', lineCap: 'round' } : { color: '#15803d', weight: 6, opacity: .9 }); if (run.link || leg === 'back') { const m = run.cs[Math.floor(run.cs.length / 2)]; if (run.cs.length > 4) handle(leg, [m[1], m[0]]); } } run = null; };
+    for (let i = 0; i < seg.wp.length - 1; i++) { const p = seg.wp[i], q = seg.wp[i + 1], part = cs.slice(idx[i], idx[i + 1] + 1); let link;
+      if (leg === 'out') { let j = i; while (j > 0 && seg.wp[j].k === 'via') j--; let k2 = i + 1; while (k2 < seg.wp.length - 1 && seg.wp[k2].k === 'via') k2++; link = roadOf(seg.wp[j]) !== roadOf(seg.wp[k2]) || seg.wp[j].k !== 'stop'; } else link = true;
+      const boundary = leg === 'back' ? (p.k === 'dump') : false;
+      if (run && (run.link !== link || boundary)) { const lastPt = run.cs[run.cs.length - 1]; flush(); run = { link, cs: [lastPt] }; }
+      if (!run) run = { link, cs: [] }; run.cs.push(...(run.cs.length ? part.slice(1) : part)); }
+    flush();
+    (leg === 'back' ? e.viaBack : e.via).forEach((v, i) => { const arr = leg === 'back' ? e.viaBack : e.via; L.marker(v, { draggable: true, zIndexOffset: 600, title: 'จุดปรับเส้น · ลากเพื่อย้าย แตะเพื่อลบ', icon: L.divIcon({ className: 'rbh set', html: '<span></span>', iconSize: [30, 30], iconAnchor: [15, 15] }) })
+      .on('dragend', ev => { const p = ev.target.getLatLng(); arr[i] = [r6(p.lat), r6(p.lng)]; rbTouch({ places: false }); })
+      .bindPopup(`<b>จุดปรับเส้น${leg === 'back' ? 'ขากลับ' : 'ขาไป'}</b><br>เส้นทางถูกดึงให้ผ่านจุดนี้<div style="margin-top:6px"><button class="small danger" type="button" onclick="rbDelAdj('${leg}',${i})">ลบจุดนี้</button></div>`, POPUP_OPT).addTo(a); });
+    for (const u of rbUturns(cs)) { if (nearWp.some(w => mDist(w, u) < 45) || (leg === 'back' ? e.viaBack : e.via).some(v => mDist([v[1], v[0]], u) < 35)) continue;
+      L.marker([u[1], u[0]], { draggable: true, zIndexOffset: 700, title: 'จุดกลับรถ · ลากไปตรงที่รถกลับรถจริง', icon: L.divIcon({ className: 'rbu', html: '<span>↩</span>', iconSize: [34, 34], iconAnchor: [17, 17] }) })
+        .on('dragend', ev => { const p = ev.target.getLatLng(), pt = [r6(p.lat), r6(p.lng)]; if (mDist([pt[1], pt[0]], u) < 15) return rbDrawLines();
+          if (e.hasCuts && e.cuts.length < 20 && cutSpur(cs, pt, true)) { e.cuts.push({ leg, p: pt, exact: true }); toast('ย้ายจุดกลับรถมาตรงนี้แล้ว · ตัดช่วงที่วิ่งเลยออก'); return rbTouch({ places: false }); }
+          if (addVia(leg, p)) { toast('ให้รถไปกลับรถตรงจุดที่วาง (จุดขาว)'); rbTouch({ places: false }); } else rbDrawLines(); })
+        .bindPopup('<b>จุดกลับรถ</b><br>ลากเครื่องหมายนี้ไปตามถนน ไปตรงที่รถกลับรถจริง', POPUP_OPT).addTo(a); }
+  }
+  e.cuts.forEach((x, i) => L.marker(x.p, { zIndexOffset: 650, title: 'จุดกลับรถที่ย้ายไว้ · แตะเพื่อลบ', icon: L.divIcon({ className: 'rbu cut', html: '<span>✂</span>', iconSize: [30, 30], iconAnchor: [15, 15] }) }).bindPopup(`<b>จุดกลับรถที่ย้ายไว้</b><br>ระบบตัดช่วงที่วิ่งเลยแล้วย้อนตรงนี้ออก<div style="margin-top:6px"><button class="small danger" type="button" onclick="rbDelAdj('cut',${i})">ลบ (ให้รถวิ่งช่วงเดิม)</button></div>`, POPUP_OPT).addTo(a));
+  e.lLine.bringToBack(); e.lOther.bringToBack();
+}
+function rbDelAdj(kind, i) { const e = S._rb; e.map.closePopup(); (kind === 'cut' ? e.cuts : kind === 'back' ? e.viaBack : e.via).splice(i, 1); rbTouch({ places: false }); }
+function rbClearAdj() { const e = S._rb; if (!confirm('ล้างจุดปรับเส้นและจุดกลับรถที่ย้ายไว้ทั้งหมด? เส้นทางจะกลับเป็นแบบที่ระบบเลือกให้')) return; e.via = []; e.viaBack = []; e.cuts = []; rbTouch({ places: false }); }
+async function rbSave() {
+  const e = S._rb, b = $('#rbSaveBtn'), stops = rbStops(); if (!stops.length) return toastErr('ยังบันทึกไม่ได้', 'เพิ่มถนนที่เก็บอย่างน้อย 1 ถนน และเลือกจุดเก็บอย่างน้อย 1 จุด');
+  if (e.mode === 'continue' && !e.dump) return needField('#rb_dump', 'ระบุ "ทิ้งที่" ก่อน เพราะรอบถัดไปจะออกจากที่ทิ้งนี้');
+  b.disabled = true; b.textContent = 'กำลังบันทึก…';
+  try {
+    const rt = rbRt(), p = {};
+    if (S._hasSite !== false) Object.assign(p, { start_site_id: rt.start_site_id, dump_site_id: rt.dump_site_id, end_site_id: rt.end_site_id });
+    if (e.hasReturn) Object.assign(p, { return_mode: rt.return_mode, return_roads: e.retRoads.length ? e.retRoads : null });
+    if (e.hasVia) p.via = e.via.length ? e.via : null; if (e.hasBack) p.via_back = e.viaBack.length ? e.viaBack : null; if (e.hasCuts) p.path_cuts = e.cuts.length ? e.cuts : null;
+    await api.update('route', e.id, p);
+    const want = [...new Set(e.blocks.map(x => x.road))], existing = await api.list('route_road', { eq: { route_id: e.id } });
+    for (const x of existing) if (!want.includes(x.road_id)) await api.remove('route_road', x.id);
+    for (let i = 0; i < want.length; i++) { const x = existing.find(y => y.road_id === want[i]); if (x) { if (x.seq !== i + 1) await api.update('route_road', x.id, { seq: i + 1 }); } else await api.insert('route_road', { route_id: e.id, road_id: want[i], seq: i + 1 }); }
+    await rtSaveStops(e.id, stops);
+    b.textContent = 'กำลังลากเส้นตามถนน…';
+    const [fresh] = await api.list('route', { eq: { id: e.id } }), rows = await reStops(e.id);
+    try { const res = await snapTrip(fresh, rows); await api.update('route', e.id, res.patch); toast(`บันทึกแล้ว ${fmtKm(res.km)} กม./รอบ (ขาไป ${fmtKm(res.outM)} · ขากลับ ${fmtKm(res.backM)}) · ${fmt(res.stops)} จุดเก็บ${cutNote(res)}`); }
+    catch (err) { toastErr('บันทึกถนนและจุดแล้ว แต่ลากเส้นไม่สำเร็จ', isNetworkError(err) ? 'บริการคำนวณเส้นทางไม่ตอบ กด "บันทึกเส้นทาง" อีกครั้งภายหลัง' : err.message); }
+    e.dirty = false; render();
+  } catch (err) { b.disabled = false; b.textContent = 'บันทึกเส้นทาง'; fail(err, 'บันทึกเส้นทางไม่สำเร็จ'); }
 }
 function reRoadsDraw() {
   const box = $('#re_roadsList'); if (!box) return; const e = S._re;
@@ -3621,7 +3832,7 @@ async function routeClearPath(rid) { await api.update('route', rid, { path: null
 async function reSave(snap) {
   const e = S._re, p = reForm(); if (!p) return; const b = $('#btnRe'), t = b.textContent; b.disabled = true; b.textContent = 'กำลังบันทึก…';
   try {
-    if (e.id === 'new') { const x = await api.insert('route', { municipality_id: e.rt.municipality_id, ...p }); toast('สร้างเส้นทางแล้ว ขั้นต่อไป: เลือกถนนที่เก็บ (ขั้นที่ 2)'); S.cache.loaded = false; go('#route-edit/' + x.id); return; }
+    if (e.id === 'new') { const x = await api.insert('route', { municipality_id: e.rt.municipality_id, ...p }); toast('สร้างเส้นทางแล้ว ขั้นต่อไป: เลือกถนนและจุดเก็บบนแผนที่'); S.cache.loaded = false; go('#route-build/' + x.id); return; }
     await api.update('route', e.id, p);
     const nxMsg = p.next_route_id ? await reChainNext(p, snap) : '';   // DEC-137
     if (!snap) { toast('บันทึกแล้ว' + nxMsg); return render(); }
