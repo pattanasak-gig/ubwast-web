@@ -841,6 +841,7 @@ function playClip(k) {
 }
 async function render() { return await renderInner(); }   // DEC-156 เลิกแถบปุ่มคลิปด้านบน · คลิปอยู่ในไอคอน ⓘ และหน้าเกี่ยวกับระบบ
 async function renderInner() {
+  const gen = S._renderGen = (S._renderGen || 0) + 1;   // DEC-161 หน้าเก่าที่ยังโหลดค้างห้ามเขียน error ทับหน้าใหม่
   S.charts.forEach(c => c.destroy()); S.charts = [];
   if (!location.hash.startsWith('#routes')) { S._adj = null; S._cut = null; }   // ออกจากหน้าเส้นทาง = เลิกโหมดปรับ
   const view = $('#view');
@@ -876,7 +877,8 @@ async function renderInner() {
     if (h.startsWith('#reports')) return await (isAdmin() ? pageReports(view) : pageMap(view));
     if (h.startsWith('#help')) return await pageHelp(view);
     return await pageMap(view);
-  } catch (e) { const f = friendlyError(e, 'เปิดหน้านี้ไม่สำเร็จ'); console.error(e); if (f.kind === 'session' && S.me && api.name === 'supabase') return sessionLost();
+  } catch (e) { if (gen !== S._renderGen) { console.warn('ข้ามข้อผิดพลาดของหน้าก่อนหน้า (เปลี่ยนหน้าระหว่างโหลด)', e); return; }
+    const f = friendlyError(e, 'เปิดหน้านี้ไม่สำเร็จ'); console.error(e); if (f.kind === 'session' && S.me && api.name === 'supabase') return sessionLost();
     view.innerHTML = `<div class="card"><b style="color:var(--danger)">${esc(f.title)}</b>${f.hint ? `<div style="margin-top:6px">${esc(f.hint)}</div>` : ''}${f.raw && f.raw !== f.title ? `<div class="muted" style="margin-top:6px;word-break:break-all">${esc(f.raw)}</div>` : ''}<div class="row" style="margin-top:10px"><button class="secondary" onclick="render()">ลองใหม่</button><button class="secondary" onclick="S.cache.loaded=false;location.reload()">รีเฟรชทั้งหน้า</button></div></div>`; }
   finally { setTimeout(() => { bindLabels(view); makeSortable(view); }, 0); }
 }
@@ -1537,7 +1539,7 @@ async function pageTrips(view) {
     <div class="grid2" style="gap:10px"><div><label>เลขใบชั่ง${fh('trip.ticket')}</label><input id="tp_ticket" maxlength="50" value="${esc(e ? e.ticket_no || '' : '')}"></div><div><label>ที่ทิ้ง${fh('trip.site')}</label><select id="tp_site" onchange="tpSiteMode()"><option value="">—</option>${sites.filter(x => x.status === 'active').map(x => `<option value="${x.id}" ${(e ? e.destination_site_id : dumpDefault) === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
       <div><label>เลขไมล์ออก (ไม่บังคับ)${fh('trip.odo')}</label><input id="tp_o1" type="number" min="0" step="any" inputmode="decimal" oninput="tpInfo()" value="${esc(e ? e.odo_start ?? '' : lastOdo(myTruck ? myTruck.id : (trucks[0] || {}).id))}"></div><div><label>เลขไมล์กลับ (ไม่บังคับ)${fh('trip.odo')}</label><input id="tp_o2" type="number" min="0" step="any" inputmode="decimal" oninput="tpInfo()" value="${esc(e ? e.odo_end ?? '' : '')}"><div id="tp_kmInfo" class="muted"></div></div>
 </div>
-    <label>หมายเหตุ (ไม่บังคับ)${fh('trip.note')}</label><input id="tp_note" maxlength="200" value="${esc(e ? e.note || '' : '')}">${noteChips('tp_note', ['ขยะมากกว่าปกติ', 'ขยะน้อยกว่าปกติ', 'รถเสีย/ซ่อม', 'เปลี่ยนเส้นทาง', 'ฝนตกหนัก', 'กรอกแทนคนขับ', 'ใบชั่งรวมหลายเทศบาล'])}
+    <label>หมายเหตุ (ไม่บังคับ)${fh('trip.note')}</label><input id="tp_note" maxlength="200" value="${esc(e ? e.note || '' : '')}">${noteChips('tp_note', ['ขยะมากกว่าปกติ', 'ขยะน้อยกว่าปกติ', 'รถเสีย/ซ่อม', 'เปลี่ยนเส้นทาง', 'ฝนตกหนัก', ...(isDriver() ? [] : ['กรอกแทนคนขับ']), 'ใบชั่งรวมหลายเทศบาล'])}
     <div id="tp_shareBox" class="banner warn" style="display:none;margin-top:8px"><b>ใบชั่งรวมหลายเทศบาล</b>: กรอกน้ำหนักด้านบนเป็น<b>ส่วนของเทศบาลนี้</b> และระบุเอกสารอ้างอิงจากปลายทาง · ไม่มีเอกสาร ระบบเก็บไว้แต่ยังไม่นับในตันขยะและการฝังกลบ
       <label for="tp_sharedoc" style="margin-top:6px">เอกสารอ้างอิงส่วนของเทศบาล (เช่น ใบแจ้งหนี้แยกรายเทศบาล เลขที่ …)</label><input id="tp_sharedoc" maxlength="120" value="${esc(e ? e.share_doc || '' : '')}"></div>
     <div class="row" style="margin-top:12px"><button id="tp_save" onclick="tripSave('${e ? e.id : ''}')">${e ? 'บันทึกการแก้ไข' : 'บันทึกเที่ยวนี้'}</button>${e ? '<button class="secondary" onclick="S._tripEdit=null;render()">ยกเลิกการแก้ไข</button>' : ''}</div>
