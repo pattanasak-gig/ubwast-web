@@ -138,6 +138,7 @@ const CONFIG = {
   .mapbtn.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
   .maphint { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 1000; background: rgba(31,36,48,.88); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 16px; pointer-events: none; text-align: center; }
   @media print { .mapwide { width: 100% !important; margin-left: 0 !important; } .mapbtn { display: none; } }
+  .verbar { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 95; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; background: #1f2430; color: #fff; padding: 10px 14px; border-radius: 12px; font-size: 15px; } @media print { .verbar { display: none; } }
   /* DEC-164 ตัวสร้างเส้นทางบนแผนที่ */
   .rb { width: calc(var(--vw, 100vw) - 2 * var(--mapgut)); margin-left: calc(50% - var(--vw, 100vw) / 2 + var(--mapgut)); display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 12px; align-items: start; }
   .rb-map { position: sticky; top: 118px; } .rb #map { height: calc(100vh - 132px); min-height: 360px; }
@@ -5313,6 +5314,13 @@ function installCard() {
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); S._installEvt = e; installBar(); if (/^#(me|help|about)/.test(location.hash)) render(); });
 window.addEventListener('appinstalled', () => { S._installEvt = null; installBar(); toast('ติดตั้งแล้ว เปิดจากไอคอน "จุดถังขยะ" บนหน้าจอได้เลย'); });
 if ('serviceWorker' in navigator && !IS_DEMO && !SHOT && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(e => console.warn('sw', e));
+// DEC-167 แจ้งเมื่อมีรุ่นใหม่: หน้าที่เปิดค้างไว้ยังเป็นโค้ดรุ่นเก่าจนกว่าจะโหลดใหม่ (เปลี่ยนเมนูไม่ได้โหลดใหม่) · เทียบ ETag ของหน้าเว็บกับตอนเปิด
+const VER = { tag: null, last: 0, shown: false };
+async function verCheck(force) { const now = Date.now(); if (VER.shown || (!force && now - VER.last < 180000)) return; VER.last = now;
+  try { const r = await fetch(location.pathname + '?vc=' + now, { method: 'HEAD', cache: 'no-store' }), t = r.ok && (r.headers.get('etag') || r.headers.get('last-modified')); if (!t) return; if (!VER.tag) VER.tag = t; else if (t !== VER.tag) verBar(); } catch (_) {} }
+function verBar() { if (VER.shown) return; VER.shown = true; const d = document.createElement('div'); d.className = 'verbar'; d.setAttribute('role', 'status');
+  d.innerHTML = '<span><b>ระบบมีรุ่นใหม่</b> · หน้านี้ยังเป็นรุ่นเก่า บันทึกงานที่ทำค้างก่อน แล้วกดโหลดรุ่นใหม่</span><button type="button" class="small" onclick="location.reload()">โหลดรุ่นใหม่</button>'; document.body.appendChild(d); }
+if (!IS_DEMO && !SHOT && location.protocol !== 'file:') { verCheck(true); window.addEventListener('hashchange', () => verCheck()); document.addEventListener('visibilitychange', () => { if (!document.hidden) verCheck(); }); setInterval(() => verCheck(), 300000); }
 if (SHOT) shotStart();
 else {
   Queue.refreshBadge();
