@@ -145,7 +145,13 @@ const CONFIG = {
   .rb-status { display: none; position: absolute; left: 10px; bottom: 26px; z-index: 5; max-width: calc(100% - 20px); background: rgba(31,36,48,.9); color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 15px; } .rb-status.on { display: block; } .rb-status.err { background: #b91c1c; } .rb-status.warn { background: #92400e; }
   .mapfull ~ .rb-status { position: fixed; z-index: 81; }
   .rb-road { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
-  .rb-pick { border: 1px solid #e5e7eb; border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 8px; margin: -4px 0 0; background: #fff; } .rb-pick summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14px; color: #166534; font-weight: 600; } .rb-pick .pick-opt { border-top: 1px solid #f1f5f9; }
+  .rb-pick { border: 1px solid #e5e7eb; border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 8px; margin: -4px 0 0; background: #fff; }
+  .rb-pick summary, .rb-free summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; color: #166534; font-weight: 600; list-style: none; } .rb-pick summary::-webkit-details-marker { display: none; }
+  .rb-pick > summary::after, .rb-free > summary::after { content: '▸ แสดง'; border: 1px solid #bbf7d0; border-radius: 8px; padding: 4px 10px; font-weight: 600; white-space: nowrap; } .rb-pick[open] > summary::after, .rb-free[open] > summary::after { content: '▾ ซ่อน'; }
+  .rb-free { border-top: 1px dashed #d1d5db; margin-top: 4px; } .rb-free summary { color: #475569; }
+  .rb-stop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 0; border-top: 1px solid #f1f5f9; font-size: 14px; } .rb-stop .nm { flex: 1 1 150px; min-width: 0; } .rb-stop .acts { display: flex; gap: 4px; margin-left: auto; }
+  .rb-stop input[type=number] { width: 56px; min-height: 40px; padding: 4px 6px; text-align: center; font-weight: 700; color: #166534; border: 1px solid #86efac; border-radius: 8px; }
+  .rb-road button { white-space: nowrap; padding-left: 8px; padding-right: 8px; } .rb-road { flex-wrap: wrap; } .rb-road > div:first-child { min-width: 0; flex: 1 1 150px; }
   .rb-link { margin: 6px 0 0 14px; padding-left: 10px; border-left: 4px dotted #ea580c; color: #9a3412; font-size: 14px; }
   .rbh span { display: block; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 4px solid #ea580c; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbh.set span { border-color: #111827; background: #fde68a; }
   .rbu span { display: block; width: 34px; height: 34px; border-radius: 50%; background: #fff; border: 3px solid #1d4ed8; color: #1d4ed8; font: 700 20px/26px sans-serif; text-align: center; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbu.cut span { width: 30px; height: 30px; font-size: 15px; line-height: 23px; border-color: #6b7280; color: #374151; cursor: pointer; }
@@ -3623,7 +3629,7 @@ async function pageRouteBuild(view, id) {
   const pts = a => (a || []).map(v => [+v[0], +v[1]]);
   S._rb = { id, rt, mid, roads, sites, places, pm, blocks, others: others.filter(o => o.id !== id), truck: trucks.find(t => t.id === rt.truck_id),
     via: pts(rt.via), viaBack: pts(rt.via_back), cuts: (rt.path_cuts || []).map(c => ({ ...c, p: pts([c.p])[0] })), start: rt.start_site_id || '', dump: rt.dump_site_id || '', end: rt.end_site_id || '',
-    mode: rt.return_mode || 'auto', retRoads: [...(rt.return_roads || [])], hasVia: 'via' in rt, hasBack: 'via_back' in rt, hasReturn: 'return_mode' in rt, hasCuts: 'path_cuts' in rt, dirty: false, cache: {}, calc: null, tok: 0, fitted: false, open: new Set() };
+    mode: rt.return_mode || 'auto', retRoads: [...(rt.return_roads || [])], hasVia: 'via' in rt, hasBack: 'via_back' in rt, hasReturn: 'return_mode' in rt, hasCuts: 'path_cuts' in rt, dirty: false, cache: {}, calc: null, tok: 0, fitted: false };
   S._hasReturn = 'return_mode' in rt;
   view.innerHTML = `<div class="rb"><div class="rb-map"><div id="map" data-nowide="1"></div><div id="rbStatus" class="rb-status" role="status" aria-live="polite"></div></div><div class="rb-panel" id="rbPanel"></div></div>`;
   const map = mkMap('map'); addBaseLayer(map); const e = S._rb; e.map = map;
@@ -3636,8 +3642,9 @@ function rbPanel() {
   const liters = stops.reduce((a, id) => a + (+(e.pm.get(id) || {}).total_liters || 0), 0), cont = e.mode === 'continue';
   const used = new Set(e.blocks.map(b => b.road));
   const roadOpts = cur => e.roads.map(r => { const n = rbOnRoad(r.id).length; return `<option value="${r.id}" ${cur && cur.has(r.id) ? 'disabled' : ''}>${esc(r.name)} (${fmt(n)} จุด)</option>`; }).join('');
+  const segN = b => { const same = e.blocks.filter(x => x.road === b.road); return same.length > 1 ? same.indexOf(b) + 1 : 0; };
   const blk = (b, i) => { const all = rbOnRoad(b.road).length, prev = e.blocks[i - 1];
-    return `${i > 0 && prev.road !== b.road ? '<div class="rb-link">ทางเชื่อมไปถนนถัดไป · ระบบเลือกให้ (เส้นจุดสีส้ม)</div>' : ''}<div class="rb-road"><div><b>${i + 1}. ${esc(rbRoadName(b.road))}</b><div class="muted">${b.stops.length ? `เก็บ ${fmt(b.stops.length)} จาก ${fmt(all)} จุด` : all ? 'ยังไม่เลือกจุดเก็บ (วิ่งผ่าน)' : 'ไม่มีจุดวางถัง (วิ่งผ่าน)'}</div></div>
+    return `${i > 0 && prev.road !== b.road ? '<div class="rb-link">ทางเชื่อมไปถนนถัดไป · ระบบเลือกให้ (เส้นจุดสีส้ม)</div>' : ''}<div class="rb-road"><div><b>${i + 1}. ${esc(rbRoadName(b.road))}</b>${segN(b) ? ` <span class="pill" style="background:#e0f2fe;color:#075985">ช่วงที่ ${segN(b)}</span>` : ''}<div class="muted">${b.stops.length ? `เก็บ ${fmt(b.stops.length)} จาก ${fmt(all)} จุด` : all ? 'ยังไม่เลือกจุดเก็บ (วิ่งผ่าน)' : 'ไม่มีจุดวางถัง (วิ่งผ่าน)'}</div></div>
       <div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small secondary" type="button" onclick="rbBlock(${i},'up')" aria-label="เลื่อนถนนขึ้น" ${i ? '' : 'disabled'}>↑</button><button class="small secondary" type="button" onclick="rbBlock(${i},'down')" aria-label="เลื่อนถนนลง" ${i < e.blocks.length - 1 ? '' : 'disabled'}>↓</button><button class="small secondary" type="button" onclick="rbBlock(${i},'rev')" title="สลับทิศที่รถวิ่งเก็บบนถนนนี้" ${b.stops.length > 1 ? '' : 'disabled'}>กลับทิศ</button><button class="small danger" type="button" onclick="rbBlock(${i},'del')" aria-label="เอาถนนนี้ออก">✕</button></div></div>${rbPickList(b, i)}`; };
   const modes = [['auto', 'ระบบเลือกทางให้ (สั้นที่สุด)'], ['roads', 'เลือกถนนเอง'], ['same', 'กลับทางเดิม']];
   box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(e.rt.name)}</h3><span id="rbDirty" class="pill" style="background:#fef3c7;color:#92400e;${e.dirty ? '' : 'display:none'}">ยังไม่บันทึก</span></div>
@@ -3645,9 +3652,9 @@ function rbPanel() {
       <div class="row" style="margin-top:8px"><a class="btn small secondary" style="text-decoration:none" href="#route-edit/${e.id}" onclick="return rbLeave()">ข้อมูลรอบ / โหมดเดิม</a><a class="btn small secondary" style="text-decoration:none" href="#admin/fleet" onclick="return rbLeave()">กลับไปรายการ</a></div></div>
     <div class="card step"><h4 style="margin-top:0"><span class="stepn">1</span> ขาไป (เก็บขยะ)</h4>
       <label for="rb_start">เริ่มที่</label><select id="rb_start" onchange="rbSite('start',this.value)">${rbSiteOpts(e.start, '— ยังไม่ระบุ —')}</select>
-      <label style="margin-top:10px">ถนนที่เก็บ ตามลำดับที่รถวิ่ง</label>${e.blocks.map(blk).join('') || '<div class="muted">ยังไม่มีถนน · เลือกถนนด้านล่าง หรือแตะจุดสีเทาบนแผนที่</div>'}
+      <div class="row" style="justify-content:space-between;margin-top:10px"><label style="margin:0">ถนนที่เก็บ ตามลำดับที่รถวิ่ง</label>${e.blocks.length ? '<span class="row" style="gap:4px"><button class="small secondary" type="button" onclick="rbOpenAll(false)">ย่อทั้งหมด</button><button class="small secondary" type="button" onclick="rbOpenAll(true)">ขยายทั้งหมด</button></span>' : ''}</div>${e.blocks.map(blk).join('') || '<div class="muted">ยังไม่มีถนน · เลือกถนนด้านล่าง หรือแตะจุดสีเทาบนแผนที่</div>'}
       <div class="row" style="margin-top:8px"><select id="rb_road" style="flex:1;min-width:160px" aria-label="เลือกถนนที่จะเพิ่ม"><option value="">— เลือกถนน —</option>${roadOpts(null)}</select><button class="small" type="button" onclick="rbAddRoad()">＋ เพิ่มถนน</button></div>
-      <div class="muted" style="margin-top:6px">จุดบนถนนที่เพิ่มจะถูกเลือกทั้งหมด · เอาออกหรือใส่กลับได้ในรายการใต้ชื่อถนน หรือแตะจุดบนแผนที่</div>
+      <div class="muted" style="margin-top:6px">จุดบนถนนที่เพิ่มจะถูกเลือกทั้งหมด · กดแถบ "จุดเก็บ" ใต้ชื่อถนนเพื่อจัดลำดับ เอาออก หรือแบ่งช่วง</div>
       <div style="margin-top:8px">จุดเก็บสุดท้าย: <b>${last ? esc(last.place_code) + ' ' + esc(last.name || '') : '-'}</b> <span class="muted">(หมุดสีแดง · เปลี่ยนได้โดยแตะจุดแล้วเลือก "ตั้งเป็นจุดสุดท้าย")</span></div></div>
     <div class="card step"><h4 style="margin-top:0"><span class="stepn">2</span> ขากลับ</h4>
       <div class="grid2" style="gap:10px"><div><label for="rb_dump">ทิ้งที่</label><select id="rb_dump" onchange="rbSite('dump',this.value)">${rbSiteOpts(e.dump, '— ยังไม่ระบุ —')}</select></div><div><label for="rb_end">หลังทิ้งไปที่</label><select id="rb_end" ${cont ? 'disabled' : ''} onchange="rbSite('end',this.value)">${rbSiteOpts(e.end, '— กลับจุดเริ่ม —')}</select></div></div>
@@ -3662,18 +3669,35 @@ function rbPanel() {
       <button id="rbSaveBtn" type="button" style="width:100%;margin-top:8px" onclick="rbSave()">บันทึกเส้นทาง</button></div>`;
   rbKm();
 }
-// รายการจุดวางถังของถนน ติ๊ก = เก็บ · เปิดอยู่เองเมื่อเพิ่งเพิ่มถนน
-function rbPickList(b, i) { const e = S._rb, ps = rbOnRoad(b.road).slice().sort((x, y) => String(x.place_code).localeCompare(String(y.place_code), 'th', { numeric: true })); if (!ps.length) return '';
-  const seq = new Map(rbStops().map((id, k) => [id, k + 1])), mine = new Set(b.stops), dup = e.blocks.findIndex(x => x.road === b.road) !== i; if (dup) return '';
-  return `<details class="rb-pick" ${e.open.has(b.road) ? 'open' : ''} ontoggle="rbOpen('${b.road}',this.open)"><summary>จุดวางถังบนถนนนี้ (${fmt(ps.length)} จุด) · ติ๊กจุดที่จะเก็บ</summary>
-    <div class="row" style="gap:6px;margin:6px 0"><button class="small secondary" type="button" onclick="rbPickAll('${b.road}',true)">เลือกทั้งหมด</button><button class="small secondary" type="button" onclick="rbPickAll('${b.road}',false)">ไม่เลือกเลย</button></div>
-    ${ps.map(p => `<label class="pick-opt"><input type="checkbox" ${seq.has(p.id) ? 'checked' : ''} onchange="rbPlace('${p.id}',this.checked?'on':'off')"><span style="flex:1"><b>${esc(p.place_code)}</b> ${esc(p.name || '')}<span class="muted"> · ${fmt(p.total_liters)} ลิตร</span></span>${seq.has(p.id) ? `<span class="pill" style="background:#dcfce7;color:#166534">ลำดับ ${seq.get(p.id)}</span>` : '<span class="muted">ไม่เก็บ</span>'}<button class="small secondary" type="button" onclick="event.preventDefault();rbShow('${p.id}')" aria-label="ดูจุดนี้บนแผนที่">ดู</button></label>`).join('')}</details>`; }
-function rbOpen(rid, on) { const o = S._rb.open; on ? o.add(rid) : o.delete(rid); }
+// รายการจุดของช่วงถนน (DEC-165): ลำดับเป็นของผู้ใช้ ระบบไม่เรียงใหม่เอง · พิมพ์เลขลำดับ หรือ ↑ ↓ · แบ่งช่วง = ให้ถนนเดียวกันกลับมาได้อีกรอบ
+function rbPickList(b, i) { const e = S._rb, all = rbOnRoad(b.road); if (!all.length) return '';
+  const base = e.blocks.slice(0, i).reduce((a, x) => a + x.stops.length, 0), inS = new Set(rbStops()), free = all.filter(p => !inS.has(p.id)).sort((x, y) => String(x.place_code).localeCompare(String(y.place_code), 'th', { numeric: true }));
+  const row = (pid, k) => { const p = e.pm.get(pid) || {}; return `<div class="rb-stop"><input type="number" inputmode="numeric" min="1" value="${base + k + 1}" aria-label="ลำดับของ ${esc(p.place_code)}" title="พิมพ์ลำดับใหม่แล้วกด Enter" onchange="rbSeq('${pid}',this.value)"><span class="nm"><b>${esc(p.place_code)}</b> ${esc(p.name || '')}</span>
+      <span class="acts"><button class="small secondary" type="button" onclick="rbMove(${i},${k},-1)" aria-label="เลื่อนขึ้น" ${k ? '' : 'disabled'}>↑</button><button class="small secondary" type="button" onclick="rbMove(${i},${k},1)" aria-label="เลื่อนลง" ${k < b.stops.length - 1 ? '' : 'disabled'}>↓</button><button class="small secondary" type="button" onclick="rbShow('${pid}')">ดู</button>${k < b.stops.length - 1 ? `<button class="small secondary" type="button" onclick="rbCut(${i},${k})" title="รถออกจากถนนนี้หลังจุดนี้ แล้วกลับมาเก็บจุดที่เหลือทีหลัง">แบ่งช่วง</button>` : ''}<button class="small danger" type="button" onclick="rbPlace('${pid}','off')" aria-label="ไม่เก็บจุดนี้">✕</button></span></div>`; };
+  return `<details class="rb-pick" ${b.open ? 'open' : ''} ontoggle="rbOpen(${i},'open',this.open)"><summary><span>จุดเก็บ ${fmt(b.stops.length)} จุด${free.length ? ` · ยังไม่เก็บ ${fmt(free.length)}` : ''}</span></summary>
+    <div class="muted" style="margin:2px 0 6px">เรียงตามลำดับที่รถวิ่ง · พิมพ์เลขลำดับใหม่ หรือกด ↑ ↓ · ระบบไม่เรียงใหม่เอง</div>
+    ${b.stops.map(row).join('') || '<div class="muted">ยังไม่มีจุดเก็บในช่วงนี้</div>'}
+    <div class="row" style="gap:6px;margin:8px 0 4px">${b.stops.length > 2 ? `<button class="small secondary" type="button" onclick="rbSort(${i})" title="เรียงจากจุดที่ใกล้ถนนก่อนหน้าที่สุด ไล่ไปจุดใกล้ถัดไป">เรียงตามระยะใกล้</button>` : ''}${free.length ? `<button class="small secondary" type="button" onclick="rbPickAll(${i},true)">เก็บทุกจุดที่เหลือ</button>` : ''}${b.stops.length ? `<button class="small secondary" type="button" onclick="rbPickAll(${i},false)">ไม่เก็บทั้งช่วง</button>` : ''}</div>
+    ${free.length ? `<details class="rb-free" ${b.openFree ? 'open' : ''} ontoggle="rbOpen(${i},'openFree',this.open)"><summary><span>จุดบนถนนนี้ที่ยังไม่เก็บ (${fmt(free.length)})</span></summary>${free.map(p => `<div class="rb-stop"><span class="nm"><b>${esc(p.place_code)}</b> ${esc(p.name || '')}</span><span class="acts"><button class="small secondary" type="button" onclick="rbShow('${p.id}')">ดู</button><button class="small" type="button" onclick="rbPlace('${p.id}','on',${i})">＋ เก็บ</button></span></div>`).join('')}</details>` : ''}</details>`; }
+function rbOpen(i, k, on) { const b = S._rb.blocks[i]; if (b) b[k] = on; }
+function rbOpenAll(on) { for (const b of S._rb.blocks) b.open = on; rbPanel(); }
 function rbShow(pid) { const e = S._rb, p = e.pm.get(pid); if (!p || p.lat == null) return; e.map.setView([p.lat, p.lng], Math.max(e.map.getZoom(), 17)); e.lPlace.eachLayer(l => { if (l._rbId === pid) l.openPopup(); }); if (innerWidth < 900) $('#map').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
-function rbPickAll(rid, on) { const e = S._rb, inS = new Set(rbStops());
-  if (!on) { for (const b of e.blocks) if (b.road === rid) b.stops = []; const k = e.blocks.findIndex(b => b.road === rid); e.blocks = e.blocks.filter((b, j) => b.road !== rid || j === k); }
-  else { const free = rbOnRoad(rid).filter(p => !inS.has(p.id)), k = e.blocks.findIndex(b => b.road === rid), b = e.blocks[k]; if (free.length) { const lastId = b.stops[b.stops.length - 1], from = lastId ? e.pm.get(lastId) : rbPrevPoint(k); b.stops.push(...rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id)); } }
+// ช่วงที่ว่าง ลบทิ้งถ้าถนนนั้นยังมีช่วงอื่น
+function rbTidy() { const e = S._rb; e.blocks = e.blocks.filter(b => b.stops.length || e.blocks.filter(x => x.road === b.road).length === 1); }
+function rbFromPt(i) { const p = rbPrevPoint(i); return p && p.lat != null ? { lat: +p.lat, lng: +p.lng } : null; }
+function rbPickAll(i, on) { const e = S._rb, b = e.blocks[i]; if (!b) return;
+  if (!on) { if (b.stops.length > 3 && !confirm(`ไม่เก็บจุดทั้ง ${b.stops.length} จุดของช่วงนี้?`)) return; b.stops = []; rbTidy(); }
+  else { const inS = new Set(rbStops()), free = rbOnRoad(b.road).filter(p => !inS.has(p.id)); if (free.length) { const lastId = b.stops[b.stops.length - 1], lp = lastId && e.pm.get(lastId); b.stops.push(...rbGreedy(lp && lp.lat != null ? lp : rbFromPt(i), free).map(p => p.id)); } }
   rbTouch(); }
+function rbSort(i) { const e = S._rb, b = e.blocks[i]; if (!b || !confirm('เรียงลำดับจุดของช่วงนี้ใหม่ตามระยะใกล้? ลำดับที่จัดไว้เองในช่วงนี้จะหายไป')) return; b.stops = rbGreedy(rbFromPt(i), b.stops.map(id => e.pm.get(id)).filter(p => p && p.lat != null)).map(p => p.id); rbTouch(); }
+function rbMove(i, k, d) { const s = S._rb.blocks[i].stops, j = k + d; if (j < 0 || j >= s.length) return; [s[k], s[j]] = [s[j], s[k]]; rbTouch(); }
+function rbCut(i, k) { const e = S._rb, b = e.blocks[i]; if (!b || k >= b.stops.length - 1) return; const rest = b.stops.splice(k + 1); e.blocks.splice(i + 1, 0, { road: b.road, stops: rest, open: true });
+  toast(`แบ่ง ${rbRoadName(b.road)} เป็น 2 ช่วงแล้ว · เพิ่มถนนที่รถแวะ แล้วกด ↑ เลื่อนมาไว้ระหว่าง 2 ช่วงนี้`); rbTouch(); }
+// พิมพ์เลขลำดับ: ย้ายจุดไปลำดับนั้น (ย้ายข้ามช่วงได้ถ้าเป็นถนนเดียวกัน)
+function rbSeq(pid, v) { const e = S._rb, stops = rbStops(), cur = stops.indexOf(pid), n = Math.max(1, Math.min(stops.length, Math.round(+v) || 0)) - 1, p = e.pm.get(pid); if (cur < 0 || n === cur) return rbPanel();
+  const t = stops[n], tb = e.blocks.find(b => b.stops.includes(t)), sb = e.blocks.find(b => b.stops.includes(pid));
+  if (tb.road !== p.road_id) { toastErr(`ลำดับ ${n + 1} เป็นจุดของ ${rbRoadName(tb.road)}`, 'ย้ายลำดับได้เฉพาะในถนนเดียวกัน ถ้ารถออกไปถนนอื่นแล้วกลับมา ให้กด "แบ่งช่วง" ที่จุดสุดท้ายก่อนรถเลี้ยวออก'); return rbPanel(); }
+  sb.stops.splice(sb.stops.indexOf(pid), 1); tb.stops.splice(tb.stops.indexOf(t) + (n > cur ? 1 : 0), 0, pid); tb.open = true; rbTidy(); rbTouch(); }
 function rbKm() { const e = S._rb, k = $('#rbKm'); if (!k || !e) return; const c = e.calc; k.innerHTML = c ? `${fmtKm(c.m)} กม. <span class="muted" style="font-size:14px;font-weight:400">ขาไป ${fmtKm(c.outM)} · ขากลับ ${fmtKm(c.backM)}</span>` : '-'; }
 function rbTouch(o = {}) { const e = S._rb; e.dirty = true; if (o.places !== false) rbDrawPlaces(); rbPanel(); rbCalc(); }
 function rbLeave() { const e = S._rb; return !(e && e.dirty) || confirm('ยังไม่ได้บันทึกเส้นทางที่แก้ไว้ ออกจากหน้านี้เลยไหม?'); }
@@ -3685,8 +3709,8 @@ function rbPrevPoint(i) { const e = S._rb; for (let k = i - 1; k >= 0; k--) { co
 async function rbAddRoad(roadId) {
   const e = S._rb, rid = roadId || $('#rb_road').value; if (!rid) return needField('#rb_road', 'เลือกถนนจากรายการก่อนกด "เพิ่มถนน"');
   const inS = new Set(rbStops()), free = rbOnRoad(rid).filter(p => !inS.has(p.id));
-  e.open.add(rid); if (free.length) { const from = rbPrevPoint(e.blocks.length); e.blocks.push({ road: rid, stops: rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id) }); toast(`เพิ่ม ${rbRoadName(rid)} แล้ว เลือกจุดเก็บ ${fmt(free.length)} จุด · เอาออกได้ในรายการใต้ชื่อถนน`); return rbTouch(); }
-  if (rbOnRoad(rid).length) return toast('จุดบนถนนนี้อยู่ในเส้นทางครบแล้ว', true);
+  if (free.length) { e.blocks.push({ road: rid, open: true, stops: rbGreedy(rbFromPt(e.blocks.length), free).map(p => p.id) }); toast(`เพิ่ม ${rbRoadName(rid)} แล้ว เลือกจุดเก็บ ${fmt(free.length)} จุด · จัดลำดับหรือเอาออกได้ในรายการใต้ชื่อถนน`); return rbTouch(); }
+  if (rbOnRoad(rid).length) return toastErr('จุดบนถนนนี้อยู่ในเส้นทางครบแล้ว', 'ถ้ารถออกไปถนนอื่นแล้วกลับมาถนนนี้อีก ให้เปิดรายการจุดของถนนนี้ แล้วกด "แบ่งช่วง" ที่จุดสุดท้ายก่อนรถเลี้ยวออก');
   if (!e.hasVia) return toastErr('ถนนนี้ไม่มีจุดวางถัง', 'ยังเพิ่มเป็นถนนผ่านไม่ได้ ให้แตะบนเส้นเพื่อเพิ่มจุดขาวแล้วลากไปวางบนถนนนี้แทน');
   try {   // ถนนไม่มีจุดวางถัง = ถนนผ่าน: หาตำแหน่งบนถนนแล้ววางจุดปรับให้เส้นผ่าน
     toast('กำลังหาตำแหน่งของถนนบนแผนที่…'); const chain = rbChain(); if (chain.length < 2) throw new Error('เพิ่มถนนที่มีจุดเก็บก่อน แล้วจึงเพิ่มถนนผ่าน');
@@ -3697,19 +3721,16 @@ async function rbAddRoad(roadId) {
 function rbBlock(i, act) { const e = S._rb, b = e.blocks, j = act === 'up' ? i - 1 : i + 1;
   if (act === 'rev') b[i].stops.reverse(); else if (act === 'del') { if (b[i].stops.length > 3 && !confirm(`เอา ${rbRoadName(b[i].road)} และจุดเก็บ ${b[i].stops.length} จุดออกจากเส้นทาง?`)) return; b.splice(i, 1); } else { if (j < 0 || j >= b.length) return; [b[i], b[j]] = [b[j], b[i]]; }
   rbTouch(); }
-function rbPlace(pid, act) {
+function rbPlace(pid, act, bi) {
   const e = S._rb, p = e.pm.get(pid); if (!p) return; e.map.closePopup();
-  const drop = () => { for (const b of e.blocks) { const k = b.stops.indexOf(pid); if (k >= 0) b.stops.splice(k, 1); } e.blocks = e.blocks.filter(b => b.stops.length || e.blocks.filter(x => x.road === b.road).length === 1); };   // ช่วงที่ว่างเพราะย้ายจุด ลบทิ้งถ้าถนนนั้นยังมีช่วงอื่น
+  const drop = () => { for (const b of e.blocks) { const k = b.stops.indexOf(pid); if (k >= 0) b.stops.splice(k, 1); } };
   if (act === 'road') return rbAddRoad(p.road_id);
   if (act === 'off') drop();
-  if (act === 'on') { let b = e.blocks.find(x => x.road === p.road_id);
-    if (!b) e.blocks.push({ road: p.road_id, stops: [pid] });
-    else { const s = b.stops.map(id => e.pm.get(id)); let best = s.length, cost = Infinity; const prev = rbPrevPoint(e.blocks.indexOf(b));
-      for (let k = 0; k <= s.length; k++) { const a = k ? s[k - 1] : prev, c = s[k]; const v = (a && a.lat != null ? geoDist(a, p) : 0) + (c ? geoDist(p, c) : 0) - (a && a.lat != null && c ? geoDist(a, c) : 0); if (v < cost) { cost = v; best = k; } }
-      b.stops.splice(best, 0, pid); } }
+  if (act === 'on') { drop(); const same = e.blocks.filter(x => x.road === p.road_id), b = bi != null && e.blocks[bi] && e.blocks[bi].road === p.road_id ? e.blocks[bi] : same[same.length - 1];   // ต่อท้ายช่วง ไม่แทรกเอง
+    if (b) b.stops.push(pid); else e.blocks.push({ road: p.road_id, stops: [pid], open: true }); }
   if (act === 'last') { drop(); const l = e.blocks[e.blocks.length - 1]; if (l && l.road === p.road_id) l.stops.push(pid); else e.blocks.push({ road: p.road_id, stops: [pid] }); }
   if (act === 'first') { drop(); const f = e.blocks[0]; if (f && f.road === p.road_id) f.stops.unshift(pid); else e.blocks.unshift({ road: p.road_id, stops: [pid] }); }
-  rbTouch();
+  rbTidy(); rbTouch();
 }
 function rbPlacePop(pid) {
   const e = S._rb, p = e.pm.get(pid), stops = rbStops(), k = stops.indexOf(pid), onRoad = e.blocks.some(b => b.road === p.road_id), btn = (act, t, cls = '') => `<button class="small ${cls}" type="button" style="margin:3px 3px 0 0" onclick="rbPlace('${pid}','${act}')">${t}</button>`;
