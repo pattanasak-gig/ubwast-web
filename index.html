@@ -129,6 +129,15 @@ const CONFIG = {
   .viapin.back span { background:#a78bfa; color:#fff; }
   .pill { white-space:nowrap; display:inline-block; padding: 2px 8px; border-radius: 999px; font-size: 14px; background:#eef2f7; color: var(--ink); }   /* UX-A8 ความคมชัด */
   .dot { display:inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: middle; margin-right: 6px; border: 1px solid rgba(0,0,0,.2); }
+  /* DEC-163 แผนที่กว้างเต็มจอ เว้นขอบข้างไว้เลื่อนหน้า + โหมดเต็มจอ */
+  :root { --mapgut: 28px; } @media (min-width: 900px) { :root { --mapgut: 40px; } }
+  .mapwide { width: calc(var(--vw, 100vw) - 2 * var(--mapgut)) !important; max-width: none !important; margin-left: calc(50% - var(--vw, 100vw) / 2 + var(--mapgut)) !important; }
+  .mapfull { position: fixed !important; inset: 0; width: 100vw !important; height: 100vh !important; height: 100dvh !important; margin: 0 !important; z-index: 80 !important; border-radius: 0 !important; }
+  body.mapfull-on { overflow: hidden; }
+  .mapbtn { background: #fff; border: 2px solid rgba(0,0,0,.25); border-radius: 8px; min-height: 40px; padding: 6px 12px; font: 600 15px/1.2 inherit; color: #1f2430; cursor: pointer; }
+  .mapbtn.on { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); }
+  .maphint { position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%); z-index: 1000; background: rgba(31,36,48,.88); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: 16px; pointer-events: none; text-align: center; }
+  @media print { .mapwide { width: 100% !important; margin-left: 0 !important; } .mapbtn { display: none; } }
   #map { height: calc(100vh - 150px); min-height: 360px; border-radius: 12px; position: relative; z-index: 0; isolation: isolate; }  /* กันชั้นของ Leaflet ทับแถบเมนู/ส่วนหัว */
   .toast { position: fixed; left: 50%; bottom: calc(80px + env(safe-area-inset-bottom)); transform: translateX(-50%); background:#1f2430; color:#fff; padding: 10px 16px; border-radius: 10px; z-index: 100; max-width: 90vw; }
   .toast.err { background:#fff; color:#1f2430; border:2px solid var(--danger); border-left-width:8px; text-align:left; width:min(92vw,560px); max-width:92vw; box-sizing:border-box; box-shadow:0 8px 28px rgba(0,0,0,.28); padding:12px 52px 12px 14px; }
@@ -980,7 +989,43 @@ const ICON = {   // A6 ไอคอน SVG แทนอีโมจิ (เส�
   gps: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true" style="vertical-align:-3px"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/></svg>',
   print: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="vertical-align:-3px"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="8" rx="2"/><path d="M6 14h12v7H6z"/></svg>'
 };
-const mkMap = id => L.map(id, { zoomAnimation: !window.REDUCED_MOTION_FLAG, fadeAnimation: !window.REDUCED_MOTION_FLAG, markerZoomAnimation: !window.REDUCED_MOTION_FLAG });   // A4
+// DEC-163 ทุกแผนที่: กว้างเต็มจอ (เว้นขอบข้าง) · ปุ่มเต็มจอ · ล้อเมาส์เลื่อนหน้าจนกว่าจะคลิกแผนที่
+const setVw = () => document.documentElement.style.setProperty('--vw', document.documentElement.clientWidth + 'px');
+setVw(); window.addEventListener('resize', setVw);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { const b = document.querySelector('.mapfull .mapbtn.fs'); if (b && !document.querySelector('.modal-bg')) b.click(); } });
+const mapBtn = (map, label, onclick, cls = '') => { const C = L.Control.extend({ options: { position: 'topright' }, onAdd() { const b = L.DomUtil.create('button', 'mapbtn ' + cls); b.type = 'button'; b.textContent = label; L.DomEvent.disableClickPropagation(b); L.DomEvent.disableScrollPropagation(b); b.onclick = () => onclick(b); return b; } }); const c = new C(); map.addControl(c); return c.getContainer(); };
+function mapChrome(map, el) {
+  let armed = false, hintT = 0;
+  const full = () => el.classList.contains('mapfull');
+  const wheel = () => map.scrollWheelZoom[armed || full() ? 'enable' : 'disable']();
+  mapBtn(map, '⤢ เต็มจอ', b => { const on = !full(); el.classList.toggle('mapfull', on); document.body.classList.toggle('mapfull-on', on); b.textContent = on ? '✕ ย่อแผนที่' : '⤢ เต็มจอ'; b.setAttribute('aria-pressed', on); wheel(); setTimeout(() => map.invalidateSize(), 60); }, 'fs');
+  wheel();
+  map.on('mousedown click', () => { armed = true; wheel(); const h = el.querySelector('.maphint'); if (h) h.remove(); });
+  el.addEventListener('mouseleave', () => { armed = false; wheel(); });
+  el.addEventListener('wheel', () => { if (map.scrollWheelZoom.enabled()) return; let h = el.querySelector('.maphint'); if (!h) { h = document.createElement('div'); h.className = 'maphint'; h.textContent = 'คลิกที่แผนที่ก่อน จึงซูมด้วยล้อเมาส์ได้'; el.appendChild(h); } clearTimeout(hintT); hintT = setTimeout(() => h.remove(), 1600); }, { passive: true });
+}
+const mkMap = id => { const el = document.getElementById(id), chrome = el && !el.closest('.modal') && !window.SHOT_MODE; document.body.classList.remove('mapfull-on'); if (chrome) { setVw(); el.classList.add('mapwide'); }
+  const map = L.map(id, { zoomAnimation: !window.REDUCED_MOTION_FLAG, fadeAnimation: !window.REDUCED_MOTION_FLAG, markerZoomAnimation: !window.REDUCED_MOTION_FLAG });   // A4
+  if (chrome) mapChrome(map, el); return map; };
+// DEC-163 ปุ่ม "เส้นทางรถ" บนแผนที่ภาพรวม: ประชาชน = เฉพาะเทศบาลที่เปิดเผยเส้นทาง · เจ้าหน้าที่ = เส้นทางที่ใช้งานของเทศบาลที่กำลังดู
+async function mapRouteRows() {
+  if (!S.me) { const today = todayIso(); return ((S.pub && S.pub.pub_routes) || []).filter(r => (!S.pubMuni || r.municipality_id === S.pubMuni) && !(r.route_kind === 'temporary' && r.valid_to && r.valid_to < today)).map(r => ({ name: r.route_name, round: r.round_no, days: r.run_days, out: r.path, back: r.path_back })); }
+  return (await api.list('route', { eq: { status: 'active', ...scopeEq() }, order: ['name'] })).map(r => ({ id: r.id, name: r.name, round: r.round_no, days: r.run_days, out: r.path_out || r.path, back: r.path_out ? r.path_back : null }));
+}
+function routesToggle(map) {
+  if (!S.me && !((S.pub && S.pub.pub_routes) || []).some(r => !S.pubMuni || r.municipality_id === S.pubMuni)) return;
+  let layer = null, btn = null;
+  const apply = async () => { btn.classList.toggle('on', !!S._mapRoutes); btn.setAttribute('aria-pressed', !!S._mapRoutes);
+    if (!S._mapRoutes) { if (layer) map.removeLayer(layer); return; }
+    if (!layer) { const rows = await mapRouteRows(); layer = L.featureGroup(); let n = 0;
+      rows.forEach((r, i) => { const col = ROUTE_PAL[i % ROUTE_PAL.length], pop = `<b>${esc(r.name)}</b>${r.round ? '<br>รอบที่ ' + r.round : ''}${r.days ? '<br>วันที่รถมา: ' + esc(daysLabel(r.days)) : ''}${r.id ? `<br><a href="#routes/${r.id}">เปิดเส้นทางนี้</a>` : ''}`;
+        if (r.out && r.out.coordinates && r.out.coordinates.length) { n++; L.geoJSON(r.out, { style: { color: col, weight: 5, opacity: .8 } }).bindPopup(pop).addTo(layer); }
+        if (r.back && r.back.coordinates && r.back.coordinates.length) L.geoJSON(r.back, { style: { color: col, weight: 3, opacity: .6, dashArray: '10 8' } }).bindPopup(pop).addTo(layer); });
+      toast(n ? `แสดง ${fmt(n)} เส้นทาง · เส้นทึบ = ช่วงเก็บขยะ · เส้นประ = ขากลับ · แตะเส้นเพื่อดูชื่อ` : 'ยังไม่มีเส้นทางที่ลากเส้นบนถนน'); }
+    if (S._mapRoutes) { layer.addTo(map); layer.bringToBack(); } };
+  btn = mapBtn(map, 'เส้นทางรถ', () => { S._mapRoutes = !S._mapRoutes; apply().catch(e => toastErr('แสดงเส้นทางไม่สำเร็จ', e.message)); });
+  if (S._mapRoutes) apply().catch(() => {});
+}
 // DEC-096 ซูมเปิดครั้งแรก = กรอบพื้นที่ของเทศบาล (map_bounds) รวมกับจุดทั้งหมด · ไม่มีทั้งคู่ = มุมมองสำรอง
 function fitMuni(map, group, muniId) {
   const m = muniOf(muniId || S.scopeMuni) || {}; let b = null;
@@ -1016,7 +1061,7 @@ async function pageMap(view) {
   view.innerHTML = `${scopeSelector()}<div class="legend card" style="padding:8px 12px;justify-content:space-between"><span class="legend">${S.cache.capacity_tier.map(t => `<span><i class="dot" style="background:${t.color}"></i>${esc(t.label)}</span>`).join('')}${repLegend}</span><span class="row" style="gap:6px">${isAdmin() && S.scopeMuni ? `<button class="small secondary" type="button" onclick="saveMapView()" title="ซูม/เลื่อนให้เห็นเขตเทศบาลพอดี แล้วกดปุ่มนี้">บันทึกมุมมองนี้เป็นพื้นที่เริ่มต้น</button>` : ''}${helpBtn('map')}</span></div>
     <div id="map"></div>${S.me.role !== 'super_admin' || S.scopeMuni ? `<button class="fab" onclick="go('#place-edit/new')">＋ เพิ่มจุด</button>` : ''}`;
   const places = (await api.list('v_place', { eq: { status: 'active', ...scopeEq() } })).filter(p => p.lat != null && p.lng != null);
-  const map = mkMap('map'); S.map = map; addBaseLayer(map);
+  const map = mkMap('map'); S.map = map; addBaseLayer(map); routesToggle(map);
   const group = L.featureGroup().addTo(map), maxL = Math.max(1, ...places.map(p => +p.total_liters)), OR = await openReports(), photos = await placePhotoMap(scopeEq());   // DEC-142   // DEC-127 ขนาดตามความจุรวม · แดง = มีเรื่องแจ้ง
   for (const p of places) { const rp = OR.get(p.id);
     L.circleMarker([p.lat, p.lng], { radius: 7 + 9 * Math.sqrt((+p.total_liters) / maxL), color: rp ? repRingColor(rp) : '#fff', weight: rp ? 4 : 1.5, fillColor: rp ? repRingColor(rp) : (p.tier_color || '#1D91C0'), fillOpacity: .95 })
@@ -2449,7 +2494,7 @@ async function pageDashOverview(view) {
       <div class="card"><div class="row" style="justify-content:space-between"><h4 style="margin:0">ความจุตามประเภทถัง ${infoBtn('types')}</h4><span class="pill" title="จุดที่บันทึกแล้วแต่ยังไม่มีแถวถัง (ไม่ทราบ ≠ 0)">จุดที่ยังไม่มีข้อมูลถัง: <b>${fmt(noBins)}</b></span></div><div style="margin-top:8px">${types.map((t, i) => hbar(esc(t.name), t.liters, types[0].liters, i === 0 ? DASH.purple : DASH.gray2, `${fmt(t.liters)} ล. · <span class="muted">${fmt(t.bins)} ใบ</span>`)).join('') || '<div class="muted">ยังไม่มีข้อมูล</div>'}</div></div></div>
     ${(S.me ? !S.scopeMuni && isSuper() : !S.pubMuni) && msum.length > 1 ? `<div class="card"><h4 style="margin-top:0">เปรียบเทียบรายเทศบาล</h4><div style="overflow:auto"><table><thead><tr><th>เทศบาล</th><th style="text-align:right">จุด</th><th style="text-align:right">ใบ</th><th style="text-align:right">ลิตร</th><th style="text-align:right">ถนน</th><th style="text-align:right">จุดไม่มีถัง</th><th>ล่าสุด</th></tr></thead><tbody>${msum.map(m => `<tr><td><a href="#dashboard" onclick="${S.me ? 'S.scopeMuni' : 'S.pubMuni'}='${m.municipality_id}';${S.me ? '' : 'render();return false;'}">${esc(m.municipality_code)} ${esc(m.municipality_name)}</a></td><td style="text-align:right">${fmt(m.places)}</td><td style="text-align:right">${fmt(m.total_bins)}</td><td style="text-align:right">${fmt(m.total_liters)}</td><td style="text-align:right">${fmt(m.roads_with_places)}</td><td style="text-align:right">${fmt(m.places_without_bins ?? '-')}</td><td class="muted">${thDate(m.data_updated_at)}</td></tr>`).join('')}</tbody></table></div></div>` : ''}`;
   // แผนที่: วงตามความจุ (รากที่สอง เพื่อให้พื้นที่วงแปรตามลิตร) + สลับแผนที่/ดาวเทียม
-  const map = mkMap('map'); S.map = map;
+  const map = mkMap('map'); S.map = map; routesToggle(map);
   await addBaseLayer(map);
   const g = L.featureGroup().addTo(map); const maxL = Math.max(1, ...places.map(p => +p.total_liters)), OR = await openReports();
   for (const p of places.filter(p => p.lat != null && p.lng != null)) { const rp = OR.get(p.id); L.circleMarker([p.lat, p.lng], { radius: 5 + 13 * Math.sqrt((+p.total_liters) / maxL), color: rp ? repRingColor(rp) : '#fff', weight: rp ? 4 : 1, fillColor: rp ? repRingColor(rp) : stView ? RUN_STATES[stOf(p)][1] : (p.tier_color || (tiers[0] || {}).color || '#1D91C0'), fillOpacity: .9 })
