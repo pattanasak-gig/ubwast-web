@@ -145,6 +145,7 @@ const CONFIG = {
   .rb-status { display: none; position: absolute; left: 10px; bottom: 26px; z-index: 5; max-width: calc(100% - 20px); background: rgba(31,36,48,.9); color: #fff; padding: 8px 12px; border-radius: 8px; font-size: 15px; } .rb-status.on { display: block; } .rb-status.err { background: #b91c1c; } .rb-status.warn { background: #92400e; }
   .mapfull ~ .rb-status { position: fixed; z-index: 81; }
   .rb-road { display: flex; justify-content: space-between; align-items: center; gap: 8px; border: 1px solid #bbf7d0; background: #f0fdf4; border-radius: 10px; padding: 8px 10px; margin-top: 6px; }
+  .rb-pick { border: 1px solid #e5e7eb; border-top: 0; border-radius: 0 0 10px 10px; padding: 4px 10px 8px; margin: -4px 0 0; background: #fff; } .rb-pick summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-size: 14px; color: #166534; font-weight: 600; } .rb-pick .pick-opt { border-top: 1px solid #f1f5f9; }
   .rb-link { margin: 6px 0 0 14px; padding-left: 10px; border-left: 4px dotted #ea580c; color: #9a3412; font-size: 14px; }
   .rbh span { display: block; width: 30px; height: 30px; border-radius: 50%; background: #fff; border: 4px solid #ea580c; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbh.set span { border-color: #111827; background: #fde68a; }
   .rbu span { display: block; width: 34px; height: 34px; border-radius: 50%; background: #fff; border: 3px solid #1d4ed8; color: #1d4ed8; font: 700 20px/26px sans-serif; text-align: center; box-shadow: 0 1px 5px rgba(0,0,0,.45); cursor: grab; } .rbu.cut span { width: 30px; height: 30px; font-size: 15px; line-height: 23px; border-color: #6b7280; color: #374151; cursor: pointer; }
@@ -3622,7 +3623,7 @@ async function pageRouteBuild(view, id) {
   const pts = a => (a || []).map(v => [+v[0], +v[1]]);
   S._rb = { id, rt, mid, roads, sites, places, pm, blocks, others: others.filter(o => o.id !== id), truck: trucks.find(t => t.id === rt.truck_id),
     via: pts(rt.via), viaBack: pts(rt.via_back), cuts: (rt.path_cuts || []).map(c => ({ ...c, p: pts([c.p])[0] })), start: rt.start_site_id || '', dump: rt.dump_site_id || '', end: rt.end_site_id || '',
-    mode: rt.return_mode || 'auto', retRoads: [...(rt.return_roads || [])], hasVia: 'via' in rt, hasBack: 'via_back' in rt, hasReturn: 'return_mode' in rt, hasCuts: 'path_cuts' in rt, dirty: false, cache: {}, calc: null, tok: 0, fitted: false };
+    mode: rt.return_mode || 'auto', retRoads: [...(rt.return_roads || [])], hasVia: 'via' in rt, hasBack: 'via_back' in rt, hasReturn: 'return_mode' in rt, hasCuts: 'path_cuts' in rt, dirty: false, cache: {}, calc: null, tok: 0, fitted: false, open: new Set() };
   S._hasReturn = 'return_mode' in rt;
   view.innerHTML = `<div class="rb"><div class="rb-map"><div id="map" data-nowide="1"></div><div id="rbStatus" class="rb-status" role="status" aria-live="polite"></div></div><div class="rb-panel" id="rbPanel"></div></div>`;
   const map = mkMap('map'); addBaseLayer(map); const e = S._rb; e.map = map;
@@ -3637,7 +3638,7 @@ function rbPanel() {
   const roadOpts = cur => e.roads.map(r => { const n = rbOnRoad(r.id).length; return `<option value="${r.id}" ${cur && cur.has(r.id) ? 'disabled' : ''}>${esc(r.name)} (${fmt(n)} จุด)</option>`; }).join('');
   const blk = (b, i) => { const all = rbOnRoad(b.road).length, prev = e.blocks[i - 1];
     return `${i > 0 && prev.road !== b.road ? '<div class="rb-link">ทางเชื่อมไปถนนถัดไป · ระบบเลือกให้ (เส้นจุดสีส้ม)</div>' : ''}<div class="rb-road"><div><b>${i + 1}. ${esc(rbRoadName(b.road))}</b><div class="muted">${b.stops.length ? `เก็บ ${fmt(b.stops.length)} จาก ${fmt(all)} จุด` : all ? 'ยังไม่เลือกจุดเก็บ (วิ่งผ่าน)' : 'ไม่มีจุดวางถัง (วิ่งผ่าน)'}</div></div>
-      <div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small secondary" type="button" onclick="rbBlock(${i},'up')" aria-label="เลื่อนถนนขึ้น" ${i ? '' : 'disabled'}>↑</button><button class="small secondary" type="button" onclick="rbBlock(${i},'down')" aria-label="เลื่อนถนนลง" ${i < e.blocks.length - 1 ? '' : 'disabled'}>↓</button><button class="small secondary" type="button" onclick="rbBlock(${i},'rev')" title="สลับทิศที่รถวิ่งเก็บบนถนนนี้" ${b.stops.length > 1 ? '' : 'disabled'}>กลับทิศ</button><button class="small danger" type="button" onclick="rbBlock(${i},'del')" aria-label="เอาถนนนี้ออก">✕</button></div></div>`; };
+      <div class="row" style="gap:4px;flex-wrap:nowrap"><button class="small secondary" type="button" onclick="rbBlock(${i},'up')" aria-label="เลื่อนถนนขึ้น" ${i ? '' : 'disabled'}>↑</button><button class="small secondary" type="button" onclick="rbBlock(${i},'down')" aria-label="เลื่อนถนนลง" ${i < e.blocks.length - 1 ? '' : 'disabled'}>↓</button><button class="small secondary" type="button" onclick="rbBlock(${i},'rev')" title="สลับทิศที่รถวิ่งเก็บบนถนนนี้" ${b.stops.length > 1 ? '' : 'disabled'}>กลับทิศ</button><button class="small danger" type="button" onclick="rbBlock(${i},'del')" aria-label="เอาถนนนี้ออก">✕</button></div></div>${rbPickList(b, i)}`; };
   const modes = [['auto', 'ระบบเลือกทางให้ (สั้นที่สุด)'], ['roads', 'เลือกถนนเอง'], ['same', 'กลับทางเดิม']];
   box.innerHTML = `<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(e.rt.name)}</h3><span id="rbDirty" class="pill" style="background:#fef3c7;color:#92400e;${e.dirty ? '' : 'display:none'}">ยังไม่บันทึก</span></div>
       <div class="muted">${e.truck ? 'รถ ' + esc(e.truck.code) : 'ยังไม่ผูกรถ'}${e.rt.round_no ? ' · รอบที่ ' + e.rt.round_no : ''} · ${esc(daysLabel(e.rt.run_days))}</div>
@@ -3646,7 +3647,7 @@ function rbPanel() {
       <label for="rb_start">เริ่มที่</label><select id="rb_start" onchange="rbSite('start',this.value)">${rbSiteOpts(e.start, '— ยังไม่ระบุ —')}</select>
       <label style="margin-top:10px">ถนนที่เก็บ ตามลำดับที่รถวิ่ง</label>${e.blocks.map(blk).join('') || '<div class="muted">ยังไม่มีถนน · เลือกถนนด้านล่าง หรือแตะจุดสีเทาบนแผนที่</div>'}
       <div class="row" style="margin-top:8px"><select id="rb_road" style="flex:1;min-width:160px" aria-label="เลือกถนนที่จะเพิ่ม"><option value="">— เลือกถนน —</option>${roadOpts(null)}</select><button class="small" type="button" onclick="rbAddRoad()">＋ เพิ่มถนน</button></div>
-      <div class="muted" style="margin-top:6px">จุดบนถนนที่เพิ่มจะถูกเลือกทั้งหมด · แตะจุดบนแผนที่เพื่อเอาออกหรือใส่กลับ${used.size ? '' : ''}</div>
+      <div class="muted" style="margin-top:6px">จุดบนถนนที่เพิ่มจะถูกเลือกทั้งหมด · เอาออกหรือใส่กลับได้ในรายการใต้ชื่อถนน หรือแตะจุดบนแผนที่</div>
       <div style="margin-top:8px">จุดเก็บสุดท้าย: <b>${last ? esc(last.place_code) + ' ' + esc(last.name || '') : '-'}</b> <span class="muted">(หมุดสีแดง · เปลี่ยนได้โดยแตะจุดแล้วเลือก "ตั้งเป็นจุดสุดท้าย")</span></div></div>
     <div class="card step"><h4 style="margin-top:0"><span class="stepn">2</span> ขากลับ</h4>
       <div class="grid2" style="gap:10px"><div><label for="rb_dump">ทิ้งที่</label><select id="rb_dump" onchange="rbSite('dump',this.value)">${rbSiteOpts(e.dump, '— ยังไม่ระบุ —')}</select></div><div><label for="rb_end">หลังทิ้งไปที่</label><select id="rb_end" ${cont ? 'disabled' : ''} onchange="rbSite('end',this.value)">${rbSiteOpts(e.end, '— กลับจุดเริ่ม —')}</select></div></div>
@@ -3661,6 +3662,18 @@ function rbPanel() {
       <button id="rbSaveBtn" type="button" style="width:100%;margin-top:8px" onclick="rbSave()">บันทึกเส้นทาง</button></div>`;
   rbKm();
 }
+// รายการจุดวางถังของถนน ติ๊ก = เก็บ · เปิดอยู่เองเมื่อเพิ่งเพิ่มถนน
+function rbPickList(b, i) { const e = S._rb, ps = rbOnRoad(b.road).slice().sort((x, y) => String(x.place_code).localeCompare(String(y.place_code), 'th', { numeric: true })); if (!ps.length) return '';
+  const seq = new Map(rbStops().map((id, k) => [id, k + 1])), mine = new Set(b.stops), dup = e.blocks.findIndex(x => x.road === b.road) !== i; if (dup) return '';
+  return `<details class="rb-pick" ${e.open.has(b.road) ? 'open' : ''} ontoggle="rbOpen('${b.road}',this.open)"><summary>จุดวางถังบนถนนนี้ (${fmt(ps.length)} จุด) · ติ๊กจุดที่จะเก็บ</summary>
+    <div class="row" style="gap:6px;margin:6px 0"><button class="small secondary" type="button" onclick="rbPickAll('${b.road}',true)">เลือกทั้งหมด</button><button class="small secondary" type="button" onclick="rbPickAll('${b.road}',false)">ไม่เลือกเลย</button></div>
+    ${ps.map(p => `<label class="pick-opt"><input type="checkbox" ${seq.has(p.id) ? 'checked' : ''} onchange="rbPlace('${p.id}',this.checked?'on':'off')"><span style="flex:1"><b>${esc(p.place_code)}</b> ${esc(p.name || '')}<span class="muted"> · ${fmt(p.total_liters)} ลิตร</span></span>${seq.has(p.id) ? `<span class="pill" style="background:#dcfce7;color:#166534">ลำดับ ${seq.get(p.id)}</span>` : '<span class="muted">ไม่เก็บ</span>'}<button class="small secondary" type="button" onclick="event.preventDefault();rbShow('${p.id}')" aria-label="ดูจุดนี้บนแผนที่">ดู</button></label>`).join('')}</details>`; }
+function rbOpen(rid, on) { const o = S._rb.open; on ? o.add(rid) : o.delete(rid); }
+function rbShow(pid) { const e = S._rb, p = e.pm.get(pid); if (!p || p.lat == null) return; e.map.setView([p.lat, p.lng], Math.max(e.map.getZoom(), 17)); e.lPlace.eachLayer(l => { if (l._rbId === pid) l.openPopup(); }); if (innerWidth < 900) $('#map').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+function rbPickAll(rid, on) { const e = S._rb, inS = new Set(rbStops());
+  if (!on) { for (const b of e.blocks) if (b.road === rid) b.stops = []; const k = e.blocks.findIndex(b => b.road === rid); e.blocks = e.blocks.filter((b, j) => b.road !== rid || j === k); }
+  else { const free = rbOnRoad(rid).filter(p => !inS.has(p.id)), k = e.blocks.findIndex(b => b.road === rid), b = e.blocks[k]; if (free.length) { const lastId = b.stops[b.stops.length - 1], from = lastId ? e.pm.get(lastId) : rbPrevPoint(k); b.stops.push(...rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id)); } }
+  rbTouch(); }
 function rbKm() { const e = S._rb, k = $('#rbKm'); if (!k || !e) return; const c = e.calc; k.innerHTML = c ? `${fmtKm(c.m)} กม. <span class="muted" style="font-size:14px;font-weight:400">ขาไป ${fmtKm(c.outM)} · ขากลับ ${fmtKm(c.backM)}</span>` : '-'; }
 function rbTouch(o = {}) { const e = S._rb; e.dirty = true; if (o.places !== false) rbDrawPlaces(); rbPanel(); rbCalc(); }
 function rbLeave() { const e = S._rb; return !(e && e.dirty) || confirm('ยังไม่ได้บันทึกเส้นทางที่แก้ไว้ ออกจากหน้านี้เลยไหม?'); }
@@ -3672,7 +3685,7 @@ function rbPrevPoint(i) { const e = S._rb; for (let k = i - 1; k >= 0; k--) { co
 async function rbAddRoad(roadId) {
   const e = S._rb, rid = roadId || $('#rb_road').value; if (!rid) return needField('#rb_road', 'เลือกถนนจากรายการก่อนกด "เพิ่มถนน"');
   const inS = new Set(rbStops()), free = rbOnRoad(rid).filter(p => !inS.has(p.id));
-  if (free.length) { const from = rbPrevPoint(e.blocks.length); e.blocks.push({ road: rid, stops: rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id) }); toast(`เพิ่ม ${rbRoadName(rid)} แล้ว เลือกจุดเก็บ ${fmt(free.length)} จุด · แตะจุดบนแผนที่เพื่อเอาออก`); return rbTouch(); }
+  e.open.add(rid); if (free.length) { const from = rbPrevPoint(e.blocks.length); e.blocks.push({ road: rid, stops: rbGreedy(from && from.lat != null ? { lat: +from.lat, lng: +from.lng } : null, free).map(p => p.id) }); toast(`เพิ่ม ${rbRoadName(rid)} แล้ว เลือกจุดเก็บ ${fmt(free.length)} จุด · เอาออกได้ในรายการใต้ชื่อถนน`); return rbTouch(); }
   if (rbOnRoad(rid).length) return toast('จุดบนถนนนี้อยู่ในเส้นทางครบแล้ว', true);
   if (!e.hasVia) return toastErr('ถนนนี้ไม่มีจุดวางถัง', 'ยังเพิ่มเป็นถนนผ่านไม่ได้ ให้แตะบนเส้นเพื่อเพิ่มจุดขาวแล้วลากไปวางบนถนนนี้แทน');
   try {   // ถนนไม่มีจุดวางถัง = ถนนผ่าน: หาตำแหน่งบนถนนแล้ววางจุดปรับให้เส้นผ่าน
@@ -3708,7 +3721,7 @@ function rbDrawPlaces() {
     const m = n ? L.circleMarker([p.lat, p.lng], { radius: 12, color: '#fff', weight: 2, fillColor: last ? '#b91c1c' : '#166534', fillOpacity: 1 }).bindTooltip(String(n), { permanent: true, direction: 'center', className: 'seqlbl' })
       : roadsIn.has(p.road_id) ? L.circleMarker([p.lat, p.lng], { radius: 9, color: '#166534', weight: 3, fillColor: '#fff', fillOpacity: 1 })
         : L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 1, fillColor: '#9ca3af', fillOpacity: .8 });
-    m.bindPopup(() => rbPlacePop(p.id), POPUP_OPT).addTo(g); }
+    m._rbId = p.id; m.bindPopup(() => rbPlacePop(p.id), POPUP_OPT).addTo(g); }
   const pin = (sid, lbl, col) => { const x = e.sites.find(y => y.id === sid); if (x && x.lat != null) L.marker([x.lat, x.lng], { icon: L.divIcon({ className: 'sitepin', html: `<span style="background:${col}">${lbl}</span>`, iconSize: [46, 26], iconAnchor: [23, 13] }) }).bindPopup(`<b>${esc(x.name)}</b>`).addTo(g); };
   pin(e.start, 'เริ่ม', '#1f2937'); pin(e.dump, 'ทิ้ง', '#92400e'); if (e.mode !== 'continue' && e.end && e.end !== e.start && e.end !== e.dump) pin(e.end, 'จบ', '#475569');
   if (!e.fitted) { e.fitted = true; const withStops = L.featureGroup(g.getLayers().filter(l => l.options && (l.options.radius >= 9 || l.options.icon))); if (withStops.getLayers().length) e.map.fitBounds(withStops.getBounds().pad(0.15)); else fitMuni(e.map, g, e.mid); }
